@@ -501,6 +501,43 @@ try {
       check("blocks: source and dipole exactly on the stagnation point of the step stay bounded (m/s)", m, 40, `largest speed ${m.toFixed(1)} m/s`);
     }
   }
+  // ---- 15) the per-pair cache of synthesize(): the same data, and a ray is reused exactly where both nodes stayed
+  {
+    const mk = () => [30, 200, 370].map((x, k) => ({ id: k + 1, kind: "mic", x, z: 0 })).concat([[80, 110], [200, 150], [320, 110], [200, 60]].map(([x, z], k) => ({ id: k + 4, kind: "drone", x, z })));
+    const strip = (pr) => { const o = Object.assign({}, pr); delete o.a; delete o.b; return o; };   // a, b are the node objects themselves
+    const same = (a, b) => JSON.stringify(a.map(strip)) === JSON.stringify(b.map(strip));
+    let differ = 0, wrongReuse = 0, reuse = 0, fresh = 0, sizeBad = 0;
+    [["flat", "ray"], ["step", "ray"], ["hill", "ray"], ["hill", "linear"]].forEach(([terrain, model], q) => {
+      const T = P.makeTruth({ terrain, h0: 40, a: 80, stepH: 40, stepL: 120, U0: 8, profile: "shear", alpha: 0.2, core: 15, cGround: 0.5, cGrad: -0.006,
+        elems: [{ type: "vortex", x: 200, z: 100, q: 400 }, { type: "dipole", x: 120, z: 80, q: 3000, beta: Math.PI }] }, []);
+      const nodes = mk(); P.placeNodes(T, nodes);
+      const D = { model, noise: true, sD: 0.1, sTh: 1, sLoc: 0.15, seed: 2 + q };
+      const cache = new Map();
+      const p0 = P.synthesize(T, nodes, D), p1 = P.synthesize(T, nodes, D, cache), p2 = P.synthesize(T, nodes, D, cache);
+      if (!same(p0, p1) || !same(p0, p2)) differ++;
+      if (cache.size !== p0.filter(pr => pr.status !== "short").length) sizeBad++;
+      // one drone moves: its pairs are traced again, every other pair keeps its path arrays
+      nodes[4].x += 7; nodes[4].z -= 5;
+      const p3 = P.synthesize(T, nodes, D, cache), p4 = P.synthesize(T, nodes, D);
+      if (!same(p3, p4)) differ++;
+      p3.forEach((pr, k) => {
+        if (pr.status !== "ok" || !pr.pathF || !p2[k].pathF) return;
+        const moved = pr.i === 4 || pr.j === 4, kept = pr.pathF === p2[k].pathF;
+        if (kept) reuse++; else fresh++;
+        if (kept === moved) wrongReuse++;
+      });
+      if (cache.size !== p3.filter(pr => pr.status !== "short").length) sizeBad++;
+      // another seed, no noise: the same rays, other noise
+      const D2 = Object.assign({}, D, { seed: 9, noise: false });
+      if (!same(P.synthesize(T, nodes, D2, cache), P.synthesize(T, nodes, D2))) differ++;
+      // the other kernel model must not be served with these entries
+      const D3 = Object.assign({}, D, { model: model === "ray" ? "linear" : "ray" });
+      if (!same(P.synthesize(T, nodes, D3, cache), P.synthesize(T, nodes, D3))) differ++;
+    });
+    check("ray cache: calls whose data differ from the uncached data", differ, 0, "4 scenes with two building blocks, 5 comparisons each");
+    check("ray cache: paths reused for a moved pair or traced again for an unmoved one", wrongReuse, 0, `${reuse} paths reused, ${fresh} traced again after one node moved`);
+    check("ray cache: holds exactly the pairs of the last call", sizeBad, 0);
+  }
   // ---- 11) timing of one full update with 8 nodes (rays, 25 m basis)
   {
     const nodes = [30, 140, 260, 370].map((x, k) => ({ id: k + 1, kind: "mic", x })).concat([[80, 110], [200, 150], [320, 110], [200, 60]].map(([x, z], k) => ({ id: k + 5, kind: "drone", x, z })));

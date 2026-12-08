@@ -412,41 +412,54 @@ function gauss(seed, a, b, k) {            // standard normal, fixed for (seed, 
 // error of a window-mean D or S scales like 1/sqrt(L) (39); sD is quoted for a 200 m chord
 const sigDS = (sD, L) => sD * Math.sqrt(200 / Math.max(L, 50));
 
-function synthesize(T, nodes, D) {
+// What one pair measures without noise: its status and, if sound gets through, D, S, the two arrival angles, the two
+// local sound speeds and (ray model) the two paths. It depends only on the true field and on the two end points.
+function pairExact(T, A, B, L, D) {
+  if (lineBlocked(T, A, B)) return { status: "blocked" };
+  if (D.model === "ray") {
+    // a direct arrival needs an eigenray that stays above the ground; refraction can bend it into the ground
+    // (upwind or under a temperature lapse: the refractive shadow zone), and then the pair has no direct path
+    const o = { step: D.step, ground: T.groundAt };
+    const fw = shoot(T.at, A, B, o), bw = shoot(T.at, B, A, o);
+    if (!fw.ok || !bw.ok || fw.clear < -0.05 || bw.clear < -0.05) return { status: "noray" };
+    return { status: "ok", D: L / 2 * (1 / fw.tau - 1 / bw.tau), S: L / 2 * (1 / fw.tau + 1 / bw.tau),   // (24)
+      thF: fw.ne, thB: bw.ne, locF: 1 / fw.pm - C0, locB: 1 / bw.pm - C0,                                // (15), (31)
+      pathF: fw.path, pathB: bw.path, tauF: fw.tau, tauB: bw.tau };
+  }
+  const lf = linearChord(T, A, B), lb = linearChord(T, B, A);
+  return { status: "ok", D: lf.Ut, S: lf.c - lf.Up2 / (2 * C0),                                          // (24), (25)
+    thF: lf.ne, thB: lb.ne, locF: lf.loc, locB: lb.loc };                                               // (27), (31)
+}
+// cache (optional): a Map that the caller keeps for as long as the true field T stays the same. A pair whose two nodes
+// did not move is then not traced again: dragging one of N nodes costs N − 1 pairs instead of N(N − 1)/2. After the
+// call the Map holds the pairs of this call only. The noise is added afresh from (seed, node ids), exactly as without
+// a cache, so the data are the same numbers either way.
+function synthesize(T, nodes, D, cache) {
   const pairs = [];
   const noise = D.noise ? 1 : 0;
+  const keep = cache ? new Map() : null;
   for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
     const A = nodes[i], B = nodes[j], L = Math.hypot(B.x - A.x, B.z - A.z);
     const pr = { i, j, L, a: A, b: B };
     pairs.push(pr);
     if (L < 1) { pr.status = "short"; continue; }
-    if (lineBlocked(T, A, B)) { pr.status = "blocked"; continue; }
-    let Dv, Sv, thF, thB, locF, locB;
-    if (D.model === "ray") {
-      // a direct arrival needs an eigenray that stays above the ground; refraction can bend it into the ground
-      // (upwind or under a temperature lapse: the refractive shadow zone), and then the pair has no direct path
-      const o = { step: D.step, ground: T.groundAt };
-      const fw = shoot(T.at, A, B, o), bw = shoot(T.at, B, A, o);
-      if (!fw.ok || !bw.ok || fw.clear < -0.05 || bw.clear < -0.05) { pr.status = "noray"; continue; }
-      Dv = L / 2 * (1 / fw.tau - 1 / bw.tau); Sv = L / 2 * (1 / fw.tau + 1 / bw.tau);          // (24)
-      thF = fw.ne; thB = bw.ne; locF = 1 / fw.pm - C0; locB = 1 / bw.pm - C0;               // (15), (31)
-      pr.pathF = fw.path; pr.pathB = bw.path; pr.tauF = fw.tau; pr.tauB = bw.tau;
-    } else {
-      const lf = linearChord(T, A, B), lb = linearChord(T, B, A);
-      Dv = lf.Ut; Sv = lf.c - lf.Up2 / (2 * C0);                                             // (24), (25)
-      thF = lf.ne; thB = lb.ne; locF = lf.loc; locB = lb.loc;                                // (27), (31)
-    }
+    const key = cache ? `${D.model}|${D.step}|${A.x}|${A.z}|${B.x}|${B.z}` : "";
+    const ex = (cache && cache.get(key)) || pairExact(T, A, B, L, D);
+    if (keep) keep.set(key, ex);
+    if (ex.status !== "ok") { pr.status = ex.status; continue; }
+    if (ex.pathF) { pr.pathF = ex.pathF; pr.pathB = ex.pathB; pr.tauF = ex.tauF; pr.tauB = ex.tauB; }
     const sDS = sigDS(D.sD, L), sTh = D.sTh / 1000, sL = D.sLoc, s = D.seed | 0, ia = A.id | 0, ib = B.id | 0;
     pr.status = "ok";
     pr.sDS = sDS; pr.sTh = sTh; pr.sLoc = sL;
-    pr.D = Dv + noise * sDS * gauss(s, ia, ib, 1);
-    pr.S = Sv + noise * sDS * gauss(s, ia, ib, 2);
-    pr.thF = thF + noise * sTh * gauss(s, ia, ib, 3);
-    pr.thB = thB + noise * sTh * gauss(s, ib, ia, 3);
-    pr.locF = locF + noise * sL * gauss(s, ia, ib, 4);
-    pr.locB = locB + noise * sL * gauss(s, ib, ia, 4);
-    pr.exact = { D: Dv, S: Sv, thF, thB, locF, locB };
+    pr.D = ex.D + noise * sDS * gauss(s, ia, ib, 1);
+    pr.S = ex.S + noise * sDS * gauss(s, ia, ib, 2);
+    pr.thF = ex.thF + noise * sTh * gauss(s, ia, ib, 3);
+    pr.thB = ex.thB + noise * sTh * gauss(s, ib, ia, 3);
+    pr.locF = ex.locF + noise * sL * gauss(s, ia, ib, 4);
+    pr.locB = ex.locB + noise * sL * gauss(s, ib, ia, 4);
+    pr.exact = { D: ex.D, S: ex.S, thF: ex.thF, thB: ex.thB, locF: ex.locF, locB: ex.locB };
   }
+  if (cache) { cache.clear(); keep.forEach((v, k) => cache.set(k, v)); }
   return pairs;
 }
 

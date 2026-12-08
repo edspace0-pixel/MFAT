@@ -130,22 +130,44 @@ const ICON = {
 const PRESETS = { flat: { label: "Flat", terrain: "flat" }, step: { label: "Plateau step", terrain: "step" }, hill: { label: "Hill", terrain: "hill" } };
 const MAX_ELEMS = 8, MAX_NODES = 10, ELEM_H = 5;           // builder limits; a building block stays ELEM_H metres above the ground
 // Missions of the builder: goals that the page checks by itself after every update. c = { sc: score in % (−1 if there
-// is none), blocks: the building blocks with a strength, terrain, cyl: a dipole against the wind closes a body }.
-// Every goal was reached by hand before it was written down (see the change log in WORKFLOW.md for the layouts).
+// is none), blocks: the building blocks with a strength, terrain, depth(block): how far inside the hull of the nodes
+// the block sits (m, negative outside), low: the number of drones less than LOW_H metres above the ground,
+// cyl: a dipole against the wind closes a body }.
+// std: the mission compares scores, and a score is easy to move with a slider (a steeper profile, no noise, a broad
+// core). Such a mission counts only while the settings in STD_KEYS are those of the start; terrain, nodes, blocks and
+// the noise seed are the player's moves.
+// A score goal must also name what the player has to do, and it must survive the noise: the score of one scene
+// scatters by 2 to 3 points from one noise draw to the next. Over 40 draws (WORKFLOW.md, "Mission layouts") the scene
+// of the start gives 81 to 86 % on flat ground and 81 to 89 % on the step, and two low drones lift the median by 6 and
+// 3 points. So missions 1 and 3 ask for the two low drones and for a score that a sensible layout of them reaches in
+// about nine of ten draws (flat: 36 to 40 of 40; step: 34 or 35 of 40, with a third drone above the slope 39). Two low
+// drones in a corner reach it in about half of the draws, the scene of the start never. The vortex mission asks for
+// the vortex as the only block, on flat ground, inside the hull.
+// Each of these rules closes a way in which a mission had completed by itself: a clockwise vortex scores 74 % with
+// the nodes of the start (it turns with the shear, so the variation is larger and the same error weighs less), any
+// second block that adds variation does the same, a vortex on the hill top is cancelled by its mirror image, a vortex
+// outside the hull hardly counts, the exponent α = 0.5 alone gives 93 %, a hull lifted off the ground 91 %, and a
+// lucky noise draw 89 % on the step.
+// The text of the card says "missions 1 to 3": keep the std missions first. selfTest() replays the layouts that must
+// solve a mission and the loopholes that must not.
+const LOW_H = 40;
 const MISSIONS = [
-  { id: "bl", name: "Boundary layer", text: "reach 90 % on flat ground with no building block",
-    hint: "The wind changes fastest close to the ground, where only the three masts listen. Add drones at low height.",
-    ok: c => c.terrain === "flat" && !c.blocks.length && c.sc >= 90 },
-  { id: "vortex", name: "Catch a vortex", text: "reach 70 % with a vortex of at least 400 m²/s in the field",
-    hint: "Put nodes around the vortex so that sound passes it on every side. A larger core radius also helps: broad structures are easier than compact ones.",
-    ok: c => c.blocks.some(e => e.type === "vortex" && Math.abs(e.q) >= 400) && c.sc >= 70 },
-  { id: "step", name: "Plateau step", text: "reach 90 % on the plateau step with no building block",
-    hint: "The crest hides the masts from each other. A drone above the slope sees both plateaus.",
-    ok: c => c.terrain === "step" && !c.blocks.length && c.sc >= 90 },
+  { id: "bl", std: true, name: "Boundary layer", text: `on flat ground with no building block, reach 87 % with two drones less than ${LOW_H} m above the ground`,
+    hint: "The wind changes fastest close to the ground, where only the three masts listen. Add two drones 20 to 30 m above the ground.",
+    ok: c => c.terrain === "flat" && !c.blocks.length && c.low >= 2 && c.sc >= 87 },
+  { id: "vortex", std: true, name: "Catch a vortex", text: "on flat ground, reach 70 % with a vortex ↺ of at least 400 m²/s as the only block, 30 m or more inside the hull",
+    hint: "The seven nodes of the start are too far apart for a core of 15 m. Place three drones around the vortex, new ones or ones you move there: two low ones left and right of it and one above.",
+    ok: c => c.terrain === "flat" && c.sc >= 70 && c.blocks.length === 1 && c.blocks[0].type === "vortex" && c.blocks[0].q >= 400 && c.depth(c.blocks[0]) >= 30 },
+  { id: "step", std: true, name: "Plateau step", text: `on the plateau step with no building block, reach 88 % with two drones less than ${LOW_H} m above the ground`,
+    hint: "The same idea over terrain: put one drone low over each plateau. The crest hides the microphones from each other, so a third drone above the slope helps.",
+    ok: c => c.terrain === "step" && !c.blocks.length && c.low >= 2 && c.sc >= 88 },
   { id: "cyl", name: "Cylinder", text: "close a body with a dipole against the wind",
     hint: "Profile Uniform, wind 4 m/s, core radius 8 m. Then a dipole of 8000 m³/s with its axis at 180°: the body has the radius √(μ/(2πU)).",
     ok: c => c.cyl },
 ];
+const STD_KEYS = ["truth.profile", "truth.U0", "truth.alpha", "truth.cGround", "truth.cGrad", "truth.core",
+  "data.model", "data.DS", "data.dir", "data.loc", "data.noise", "data.sD", "data.sTh", "data.sLoc",
+  "inv.spacing", "inv.lg", "inv.corrS", "inv.ground"];
 const missionDone = {};                                     // reached in this visit (shared by the home page and the full page)
 const DEFAULT_EXP = "build";
 // the builder's own wind and terrain controls (side column); in guided mode the same state is set in the "Scene" group below
@@ -218,6 +240,7 @@ const CTRL = [
 ];
 const levelOf = (k) => k === "layout" || k.startsWith("truth.") ? 4 : k.startsWith("data.") ? 3
   : k === "inv.lg" ? 1 : k.startsWith("inv.") ? 2 : 0;
+const QUICK_KEYS = new Set(["truth.U0", "truth.alpha", "truth.core"]);   // sliders of the true field that leave the terrain alone: quick updates, see frame()
 const getK = (o, k) => k.split(".").reduce((a, p) => a[p], o);
 function setK(o, k, v) { const p = k.split("."), last = p.pop(); p.reduce((a, q) => a[q], o)[last] = v; }
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -227,6 +250,8 @@ const fmt = (v, d) => (Math.abs(v) < 0.5 * Math.pow(10, -d) ? 0 : v).toFixed(d);
    4) The page
    ========================================================================= */
 let inst = null;
+let stdS = null;                            // the builder's scene as it starts: the reference for STD_KEYS
+const stdState = () => stdS || (stdS = (() => { const s = BASE(); EXPS.build(s); return s; })());
 let savedBuild = null;                      // the builder scene of this visit: the home page and #/play/build show the same one
 MF.playground = {
   // opt.compact: the home-page version (controls folded away, no data table or explanations)
@@ -269,12 +294,37 @@ MF.playground = {
       const st = c.state(); st.truth.profile = "uniform"; st.truth.U0 = 4; st.truth.core = 8;
       const k = c.addElem("dipole", 200, 100); c.elems()[k].q = 8000; c.elems()[k].beta = Math.PI;
       c.sync(); const r4 = c.flush(null, 4), miss = c.missions().join();
+      // the missions: what used to complete by itself must not, and the layouts noted in WORKFLOW.md must still solve them
+      const scene = (fn) => { c.loadExp("build", true); c.flush(null, 4); fn(); c.sync(); const r = c.flush(null, 4); return r.err ? "error: " + r.err : c.missions().join(); };
+      const drones = (a) => a.forEach(q => c.addNodeAt("drone", q[0], q[1]));
+      const none = "false,false,false,false";
+      const mi = [
+        [scene(() => c.addElem("vcw", 200, 90)), none],                                   // clockwise: 74 % by itself
+        [scene(() => c.addElem("vccw", 360, 160)), none],                                 // at the rim of the hull
+        [scene(() => { c.state().truth.alpha = 0.5; }), none],                            // a steeper profile: 93 %
+        [scene(() => { c.addElem("vccw", 200, 90); c.elems()[c.addElem("stag", 200, 0)].q = 0.02; }), none],   // a second block adds variation: 79 %
+        [scene(() => { c.preset("hill"); c.flush(null, 4); c.addElem("vccw", 220, 49); }), none],              // on the hill top: 70 %
+        [scene(() => { [6, 2, 1, 0].forEach(i => c.nodes().splice(i, 1)); }), none],      // three drones above 90 m: 91 %
+        [scene(() => { c.preset("step"); c.flush(null, 4); drones([[200, 70]]); }), none], // one high drone, lucky draw: 91 %
+        [scene(() => drones([[130, 25], [270, 25]])), "true,false,false,false"],
+        [scene(() => { c.addElem("vccw", 200, 90); drones([[170, 50], [230, 50], [200, 130]]); }), "false,true,false,false"],
+        [scene(() => { c.preset("step"); c.flush(null, 4); drones([[100, 20], [200, 70], [300, 55]]); }), "false,false,true,false"],
+      ];
+      const okMiss = miss === "false,false,false,true" && mi.every(q => q[0] === q[1]);
+      // a quick update (a dragged block) leaves the measurement as it was; the full update that follows must give
+      // exactly what a fresh computation of the same scene gives
+      c.loadExp("build", true);
+      const kq = c.addElem("vccw", 200, 90); const rq0 = c.flush(null, 4);
+      c.elems()[kq].x = 230;
+      const lag = c.quick(), rq1 = c.flush(), lag2 = c.stale();
+      c.loadExp("build", true); c.addElem("vccw", 230, 90); const rq2 = c.flush(null, 4);
+      const okQuick = lag === true && lag2 === false && rq1.eU !== rq0.eU && rq1.eU === rq2.eU && rq1.chi2 === rq2.chi2 && !rq1.err && !rq2.err;
       c.destroy();
       const err = r0.err || r1.err || r2.err || r3.err || r4.err;
       const fin = [r0, r1, r2, r3, r4].every(r => isFinite(r.chi2) && isFinite(r.eU));
       const okNotes = notes.length === 6 && notes.every(t => typeof t === "string" && t.length > 10);
-      out.push({ exp: "builder", ok: !err && fin && placed === 6 && nl > 8 && okNotes && miss === "false,false,false,true",
-        msg: err || `${placed} blocks, ${nl} streamlines, ${notes.length} notes, missions ${miss}; wind error in hull ${r0.eU.toFixed(3)} (boundary layer only), ${r1.eU.toFixed(3)} (six blocks) m/s`, r: r0 });
+      out.push({ exp: "builder", ok: !err && fin && placed === 6 && nl > 8 && okNotes && okMiss && okQuick,
+        msg: err || `${placed} blocks, ${nl} streamlines, ${notes.length} notes, missions ${miss} | ${mi.map(q => q[0]).join(" | ")}${okMiss ? "" : " (NOT as expected)"}; quick update ${okQuick ? "ok" : `FAILED (${lag}, ${lag2}, ${rq0.eU}, ${rq1.eU}, ${rq2.eU})`}; wind error in hull ${r0.eU.toFixed(3)} (boundary layer only), ${r1.eU.toFixed(3)} (six blocks) m/s`, r: r0 });
     } catch (e) { out.push({ exp: "builder", ok: false, msg: e.message }); }
     try {                                      // the compact home-page version: mount, switch experiment, compute
       const c = new Playground(host, "e8", { compact: true, ephemeral: true });
@@ -308,6 +358,9 @@ function Playground(root, expId, opt) {
   let S = null, nodes = [], nextId = 1, sel = -1, expCur = null;
   let tool = null, selE = -1, undo = null, flashT = 0;       // builder: armed palette tool, selected building block, one-step undo
   const SL = { sig: null, t: [], ver: -1, r: [] };           // streamlines of the true and of the reconstructed field
+  const RC = { sig: null, map: new Map() };                  // noise-free pair data of the current true field (PM.synthesize)
+  let quickOnly = false, stale = false, settleT = 0;         // staged update while a building block moves, see frame()
+  const SETTLE = 110;                                        // ms without a further move before the measurement follows
   const build = () => !!S && S.mode === "build";
   let T = null, pairs = [], M = null, sol = null, hull = [], meanU = [0, 0];
   let G = null, Gstd = null, scales = null, dark = false, metrics = null, loo = null, looBusy = false;
@@ -335,13 +388,13 @@ function Playground(root, expId, opt) {
 
   this.loadExp = (id, fresh) => loadExp(id && EXPS[id] ? id : DEFAULT_EXP, fresh);
   this.destroy = () => {
-    dead = true; cancelAnimationFrame(raf); cancelAnimationFrame(playRaf); clearTimeout(FR.timer); clearTimeout(flashT);
+    dead = true; cancelAnimationFrame(raf); cancelAnimationFrame(playRaf); clearTimeout(FR.timer); clearTimeout(flashT); clearTimeout(settleT);
     ro.disconnect(); document.removeEventListener("mfat:theme", onTheme);
   };
   this.flush = (view, lv) => {                // run the pending update now (self-test, console experiments)
     if (view) { Object.assign(S.view, view); syncControls(); if (view.fronts) startFronts(); }
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
-    const l = Math.max(level, lv || 0, 0); level = -1; lastErr = null;
+    const l = Math.max(level, lv || 0, stale ? 4 : 0, 0); level = -1; quickOnly = false; lastErr = null;
     frame(l);
     if (!lastErr && frontEmitters().length) {  // trace the fronts now instead of in the background
       clearTimeout(FR.timer);
@@ -359,8 +412,8 @@ function Playground(root, expId, opt) {
   this.nodes = () => nodes;
   this.sync = () => { syncControls(); renderSel(); };   // after changing the state from outside (tools/shot.py scripts)
   // the builder, for tests and console experiments
-  this.addElem = (key, x, z) => { const i = addElem(key, x, z); if (i >= 0) afterChange("truth.elems"); renderSel(); return i; };
-  this.addNodeAt = (kind, x, z) => { const i = addNodeAt(kind, x, z); if (i >= 0) afterChange("layout"); renderSel(); return i; };
+  this.addElem = (key, x, z) => { if (level >= 4) runNow(4); const i = addElem(key, x, z); if (i >= 0) afterChange("truth.elems"); renderSel(); return i; };
+  this.addNodeAt = (kind, x, z) => { if (level >= 4) runNow(4); const i = addNodeAt(kind, x, z); if (i >= 0) afterChange("layout"); renderSel(); return i; };
   this.preset = (k) => preset(k);
   this.arm = (k) => toolClick(k, false);
   this.tool = () => tool;
@@ -370,6 +423,12 @@ function Playground(root, expId, opt) {
   this.geom = (which) => geom(which === "right" ? cvR : cvL);
   this.notes = () => S.truth.elems.map(elemNote);            // the lecture line of every building block
   this.missions = () => missNow.slice();                     // which missions the current scene fulfils
+  this.quick = () => {                                       // what a dragged block triggers: field 1 now, the measurement later
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    level = -1; quickOnly = false; frame(4, true);
+    return stale;
+  };
+  this.stale = () => stale;                                  // true while field 2 and the score wait for the measurement
 
   /* ---------- markup ---------- */
   function shellHTML() {
@@ -509,7 +568,7 @@ function Playground(root, expId, opt) {
   const snapshot = () => JSON.stringify({ S, nodes, nextId });
   function restore(json) {
     const o = JSON.parse(json);
-    S = o.S; nodes = o.nodes; nextId = o.nextId; sel = -1; selE = -1; tool = null; loo = null;
+    S = o.S; nodes = o.nodes; nextId = o.nextId; sel = -1; selE = -1; tool = null; loo = null; drag = null;
   }
   function pushUndo() { if (build()) undo = snapshot(); }
   function setLayout(k) {
@@ -580,13 +639,13 @@ function Playground(root, expId, opt) {
   function bindEvents() {
     root.addEventListener("input", (e) => {
       const el = e.target;
-      if (el.dataset.k && el.type === "range") { setK(S, el.dataset.k, +el.value); afterChange(el.dataset.k); }
+      if (el.dataset.k && el.type === "range") { setK(S, el.dataset.k, +el.value); afterChange(el.dataset.k, QUICK_KEYS.has(el.dataset.k)); }
       else if (el.hasAttribute("data-ft")) { setPlaying(false); S.view.ft = +el.value; syncFronts(); schedule(0); }
       else if (el.hasAttribute("data-elq") || el.hasAttribute("data-elb")) {     // strength and axis of the selected building block
         const en = S.truth.elems[selE];
         if (!en) return;
         if (el.hasAttribute("data-elq")) en.q = +el.value; else en.beta = +el.value * Math.PI / 180;
-        elVals(); loo = null; schedule(4);
+        elVals(); loo = null; schedule(4, true);
       }
     });
     root.addEventListener("change", (e) => {
@@ -617,6 +676,7 @@ function Playground(root, expId, opt) {
       else if (act === "reset") { if (build()) { pushUndo(); loadExp(expCur, true, true); } else loadExp(expCur); }
       else if (act === "clear") clearElems();
       else if (act === "undo") undoLast();
+      else if (act === "std") restoreStd();
       else if (act === "el-remove") removeElem(selE);
       else if (act === "add-mic" || act === "add-drone") addNode(act === "add-mic" ? "mic" : "drone");
       else if (act === "remove") removeNode(sel);
@@ -638,14 +698,25 @@ function Playground(root, expId, opt) {
       cv.addEventListener("keydown", onKey);
     });
   }
-  function afterChange(k) {
+  function afterChange(k, quick) {
     if (k !== "inv.lg") loo = null;          // the leave-out curve belongs to one data set and model
     syncControls();
-    schedule(levelOf(k));
+    schedule(levelOf(k), quick);
   }
-  function schedule(lv) {
+  // quick: the caller only moved a building block or a slider of the true field. If nothing else is waiting, the next
+  // frame then redraws field 1 alone and the measurement follows when the pointer rests (see frame()).
+  function schedule(lv, quick) {
+    if (lv >= 1) quickOnly = !!quick && (quickOnly || level < 1);
     level = Math.max(level, lv);
-    if (!raf && !dead) raf = requestAnimationFrame(() => { raf = 0; const l = level; level = -1; if (!dead) frame(l); });
+    if (!raf && !dead) raf = requestAnimationFrame(() => { raf = 0; const l = level, q = quickOnly; level = -1; quickOnly = false; if (!dead) frame(l, q); });
+  }
+  function setStale(v) { stale = v; root.classList.toggle("pl-lag", v); }
+  // An update at once, without waiting for the next animation frame. The timer that ends a quick phase uses it: a
+  // page that is covered or embedded may get no animation frame while nothing moves, and the score must not hang.
+  function runNow(lv) {
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    const l = Math.max(level, lv); level = -1; quickOnly = false;
+    frame(l);
   }
 
   /* ---------- geometry of a panel ---------- */
@@ -724,7 +795,7 @@ function Playground(root, expId, opt) {
       else if (drag.kind === "elem") { const en = S.truth.elems[drag.i]; en.x = x; en.z = z; clampElem(en); elVals(); }
       else { const o = S.truth[drag.kind]; o.x = x; o.z = Math.max(z, (T ? T.ground(x) : 0) + 5); }
       loo = null;
-      schedule(4);
+      schedule(4, drag.kind === "elem");
       return;
     }
     if (tool) cv.style.cursor = !!TOOLS[tool].type === (cv === cvL) ? "copy" : "not-allowed";
@@ -733,7 +804,7 @@ function Playground(root, expId, opt) {
     readout();
     if (tool) schedule(0);                     // the ghost of the armed tool follows the pointer
   }
-  function onUp(e) { if (drag) { try { drag.cv.releasePointerCapture(e.pointerId); } catch (err) { /* already released */ } drag = null; schedule(0); } }
+  function onUp(e) { if (drag) { try { drag.cv.releasePointerCapture(e.pointerId); } catch (err) { /* already released */ } drag = null; schedule(stale || quickOnly ? 4 : 0); } }   // let go of a block: the measurement follows now
   function onDbl(e) {
     if (build()) return;                       // the builder adds and removes with its buttons only
     const cv = e.currentTarget, [px, py] = evPos(cv, e), h = hit(cv, px, py);
@@ -748,12 +819,12 @@ function Playground(root, expId, opt) {
     if (build() && e.currentTarget === cvL) {  // field 1: the selected building block
       const en = S.truth.elems[selE];
       if (!en) return;
-      if (mv) { en.x += mv[0]; en.z += mv[1]; clampElem(en); e.preventDefault(); afterChange("truth.elems"); }
+      if (mv) { en.x += mv[0]; en.z += mv[1]; clampElem(en); e.preventDefault(); afterChange("truth.elems", true); }
       else if (del) { e.preventDefault(); removeElem(selE); }
       else if (e.key === "+" || e.key === "-") {
         const sp = ELEM[en.type], lo = en.type === "dipole" ? 0 : -sp.max;
         en.q = Math.min(sp.max, Math.max(lo, +(en.q + (e.key === "+" ? sp.step : -sp.step)).toFixed(4)));
-        e.preventDefault(); afterChange("truth.elems"); renderSel();
+        e.preventDefault(); afterChange("truth.elems", true); renderSel();
       }
       return;
     }
@@ -809,12 +880,14 @@ function Playground(root, expId, opt) {
   function removeElem(i) {
     if (i < 0 || i >= S.truth.elems.length) return;
     pushUndo();
+    if (drag && drag.kind === "elem") drag = null;          // the held block may be the one that goes: its index would point elsewhere
     S.truth.elems.splice(i, 1); selE = -1;
     afterChange("truth.elems"); renderSel();
   }
   function clearElems() {
     if (!build() || !S.truth.elems.length) return;
     pushUndo();
+    if (drag && drag.kind === "elem") drag = null;
     S.truth.elems = []; selE = -1;
     afterChange("truth.elems"); renderSel();
   }
@@ -863,11 +936,15 @@ function Playground(root, expId, opt) {
         : `stagnation point Q/(2πU) = ${r.toFixed(0)} m ${side} would lie inside the ${a} m core: lower the wind or the core radius to see it`;
     }
     const be = Math.round((en.beta || 0) * 180 / Math.PI), R = Math.sqrt(en.q / (2 * Math.PI * U));
-    const closes = R >= 1.5 * a, r0 = R.toFixed(0);
-    if (Math.abs(be - 180) > 20) return closes ? `axis 180° turns it against the wind: then it acts like a cylinder of radius √(μ/(2πU)) = ${r0} m`
-      : `a cylinder needs the axis at 180° and a radius √(μ/(2πU)), now ${r0} m, well above the ${a} m core`;
-    return closes ? `against the ${u1} m/s wind: like a cylinder of radius √(μ/(2πU)) = ${r0} m`
-      : `cylinder radius √(μ/(2πU)) = ${r0} m is not well above the ${a} m core, so no body closes: lower the wind or the core radius`;
+    // The smoothed dipole reverses the wind at its centre, and so closes a body, once μ/(2πa²) > U: R > a. From about
+    // 1.5 core radii on, the body is close to the cylinder of radius R. A radius below the limit is rounded down, so
+    // that the note never prints it as the limit itself.
+    const against = Math.abs(be - 180) <= 20, round = R >= 1.5 * a, rDown = (Math.floor(R * 10) / 10).toFixed(1);
+    if (R <= a) return against ? `no closed body yet: the radius √(μ/(2πU)) = ${rDown} m has to exceed the core radius of ${a} m. Raise the strength, or lower the wind or the core radius`
+      : `no closed body yet: that takes the axis at 180° and a radius √(μ/(2πU)) above the core radius of ${a} m; it is ${rDown} m`;
+    const body = round ? `like a cylinder of radius √(μ/(2πU)) = ${R.toFixed(0)} m`
+      : `a closed body, smaller than the cylinder radius √(μ/(2πU)) = ${R.toFixed(1)} m because the ${a} m core smooths the dipole`;
+    return against ? `against the ${u1} m/s wind: ${body}` : `axis 180° turns it against the wind: then it ${round ? "acts" : "forms"} ${body}`;
   }
   // the line under each field: what the armed tool waits for, or the controls of the selected item, or a hint
   function renderSel() {
@@ -920,14 +997,28 @@ function Playground(root, expId, opt) {
   function removeNode(i) {
     if (i < 0 || i >= nodes.length) return;
     pushUndo();
+    if (drag && drag.kind === "node") drag = null;
     nodes.splice(i, 1); sel = -1; S.layout = "custom";
     afterChange("layout"); renderSel();
   }
 
   /* ---------- computation ---------- */
-  function frame(lv) {
+  // One update. Its level says how much has to be redone: 0 draw, 1 solve, 2 model, 3 data, 4 true field.
+  // Tracing the rays takes most of the time of a full update (see the timings in WORKFLOW.md). So while a building
+  // block is dragged or one of its sliders moves ("quick"), only the true field is renewed: field 1 follows the
+  // pointer, field 2 keeps the measurement it had and the score is dimmed (stale). The full update follows as soon as
+  // the pointer rests for SETTLE ms or lets go, and before anything else is computed.
+  function frame(lv, quick) {
     try {
-      if (lv >= 1) compute(lv);
+      if (quick && lv >= 4 && build() && sol && G) {
+        truthOnly();
+        setStale(true);
+        clearTimeout(settleT);
+        settleT = setTimeout(() => { settleT = 0; if (!dead && stale) runNow(4); }, SETTLE);
+      } else {
+        if (stale && lv >= 1) lv = 4;          // the measurement is behind the true field: catch up completely
+        if (lv >= 1) compute(lv);
+      }
       draw();
     } catch (err) {
       console.error("playground", err);
@@ -935,23 +1026,36 @@ function Playground(root, expId, opt) {
       $("[data-o=metrics]").innerHTML = `<div class="banner">Computation failed: ${esc(lastErr)}</div>`;
     }
   }
+  function computeTruth() {
+    const plain = Object.assign({}, S.truth, { ghost: { on: false } });
+    let T0 = PM.makeTruth(plain, []);
+    if (S.truth.elems.length) {                // a new terrain may have risen above a building block: lift it, then rebuild
+      const before = JSON.stringify(S.truth.elems);
+      S.truth.elems.forEach(en => clampElem(en, T0));
+      if (JSON.stringify(S.truth.elems) !== before) T0 = PM.makeTruth(plain, []);
+    }
+    PM.placeNodes(T0, nodes);
+    T = S.truth.ghost.on ? PM.makeTruth(S.truth, nodes) : T0;
+    hull = PM.convexHull(nodes);
+    // the true field changes only with the truth parameters (and, through the ghost, with the node positions)
+    truthSig = JSON.stringify(S.truth) + (S.truth.ghost.on ? JSON.stringify(nodes.map(n => [n.x, n.z])) : "");
+  }
+  // the quick update of frame(): the new true field on its grid, over the reconstruction as it was
+  function truthOnly() {
+    computeTruth();
+    const o = G;
+    gridTruth();
+    G.ru = o.ru; G.rw = o.rw; G.rc = o.rc; G.ro = o.ro;
+    G.meas = o.meas || o;                      // the grid of the last measurement: the Error view compares with its true field
+    if (!ephemeral) savedBuild = snapshot();
+  }
   function compute(lv) {
     const t0 = performance.now();
-    if (lv >= 4) {
-      const plain = Object.assign({}, S.truth, { ghost: { on: false } });
-      let T0 = PM.makeTruth(plain, []);
-      if (S.truth.elems.length) {              // a new terrain may have risen above a building block: lift it, then rebuild
-        const before = JSON.stringify(S.truth.elems);
-        S.truth.elems.forEach(en => clampElem(en, T0));
-        if (JSON.stringify(S.truth.elems) !== before) T0 = PM.makeTruth(plain, []);
-      }
-      PM.placeNodes(T0, nodes);
-      T = S.truth.ghost.on ? PM.makeTruth(S.truth, nodes) : T0;
-      hull = PM.convexHull(nodes);
-      // the true field changes only with the truth parameters (and, through the ghost, with the node positions)
-      truthSig = JSON.stringify(S.truth) + (S.truth.ghost.on ? JSON.stringify(nodes.map(n => [n.x, n.z])) : "");
+    if (lv >= 4) computeTruth();
+    if (lv >= 3) {                             // the rays of a pair are kept while the true field and its two nodes stay
+      if (RC.sig !== truthSig) { RC.sig = truthSig; RC.map.clear(); }
+      pairs = PM.synthesize(T, nodes, S.data, RC.map);
     }
-    if (lv >= 3) pairs = PM.synthesize(T, nodes, S.data);
     if (lv >= 2) M = PM.makeModel(PM.makeBasis(S.inv.spacing), T, pairs, { DS: S.data.DS, dir: S.data.dir, loc: S.data.loc, corrS: S.inv.corrS, ground: S.inv.ground });
     sol = PM.solve(M, Math.pow(10, S.inv.lg));
     if (!sol.ok) throw new Error(sol.msg);
@@ -964,6 +1068,7 @@ function Playground(root, expId, opt) {
     if (tbl && tbl.open) renderTable();
     if (S.view.fronts !== "off") startFronts();
     if (build() && !ephemeral) savedBuild = snapshot();
+    if (stale) { clearTimeout(settleT); settleT = 0; setStale(false); }
   }
 
   /* ---------- streamlines ---------- */
@@ -1180,13 +1285,13 @@ function Playground(root, expId, opt) {
     btn.disabled = true;
     const ySnap = M.rows.map(r => r.y), Mx = M, res = [];
     for (let lg = -3; lg <= 3.001; lg += 0.25) {
-      if (dead || M !== Mx) break;
+      if (dead || M !== Mx || stale || level >= 2) break;   // the model is replaced only by compute(): a quick phase or a pending change counts too
       res.push([+lg.toFixed(2), PM.looScore(Mx, Math.pow(10, lg), ySnap)]);
       st.textContent = `leaving pairs out… ${res.length}/25`;
       await new Promise(r => setTimeout(r, 0));
     }
     btn.disabled = false; looBusy = false;
-    if (dead || M !== Mx) { st.textContent = "interrupted: the scene changed"; return; }
+    if (dead || M !== Mx || stale || level >= 2) { st.textContent = "interrupted: the scene changed"; return; }
     const ok = res.filter(r => isFinite(r[1]));
     if (!ok.length) { st.textContent = "failed"; return; }
     const best = ok.reduce((a, b) => (b[1] < a[1] ? b : a));
@@ -1245,10 +1350,11 @@ function Playground(root, expId, opt) {
     let rightScale, rightVals = rv, rightGrid = { nx: GX, nz: GZ, air: G.air, canvas: off };
     if (right === "rec") rightScale = left;
     else if (right === "err") {
+      const Gm = stale && G.meas ? G.meas : G;   // field 2 waits for the measurement: its error belongs to the true field it was measured in
       const ev = new Float32Array(GX * GZ); let m = 0;
       for (let j = 0; j < GX * GZ; j++) {
         if (!G.air[j]) continue;
-        ev[j] = q === "speed" ? Math.hypot(G.ru[j] - G.tu[j], G.rw[j] - G.tw[j]) : Math.abs(rv[j] - tv[j]);
+        ev[j] = q === "speed" ? Math.hypot(G.ru[j] - Gm.tu[j], G.rw[j] - Gm.tw[j]) : Math.abs(rv[j] - val(Gm.tu[j], Gm.tw[j], Gm.tc[j], Gm.to[j]));
         m = Math.max(m, ev[j]);
       }
       rightVals = ev; rightScale = { lut: scales.unc, lo: 0, hi: m || 1e-9, kind: "unc" };
@@ -1307,8 +1413,7 @@ function Playground(root, expId, opt) {
         + `It is exactly level upstream of the sheet, has risen to z = ${T.ground(T.tr.x2).toFixed(1)} m at its end and to ${T.ground(LX).toFixed(1)} m at the right edge; the full height H = ${tt.stepH} m is reached only far downstream (the missing height falls off like 1/x).`
         + (bm ? "" : ` z = 0 is the lower plateau, ${tt.stepBase} m above sea level; that number only shifts the labels.`);
     }
-    drawMetrics();
-    drawScore();
+    if (!stale) { drawMetrics(); drawScore(); }   // while field 2 waits for the measurement, its readings and the missions wait too
     drawLoo();
     readout();
     nodeInfo();
@@ -1539,30 +1644,53 @@ function Playground(root, expId, opt) {
     const notes = [`${m.ok} of ${pairs.length} node pairs measured${lost ? ` (${lost})` : ""} · χ²/N<sub>d</sub> = ${isFinite(x2) ? x2.toFixed(2) : "—"}`];
     if (S.truth.elems.some(en => en.type === "source" && en.q)) notes.push("A source or sink adds or removes air in this slice. The reconstruction assumes a wind without sources (∇·U = 0) and cannot contain that part.");
     el.className = "pl-score" + cls;
-    el.title = "100 % × (1 − RMS of |U_measured − U_true| / RMS of |U_true − its mean|), both taken inside the convex hull of the nodes";
+    el.title = "100 % × (1 − RMS of |U_measured − U_true| / RMS of |U_true − mean wind of the whole slice|), both RMS taken inside the convex hull of the nodes";
     el.innerHTML = `<div class="pl-sc1"><span>${label}</span><b>${big}</b></div><div class="pl-sc2"><span>${small}</span>${notes.map(t => `<span>${t}</span>`).join("")}</div>`;
     drawMissions(sc < 0 ? -1 : Math.round(sc));             // the missions count the number that is shown
   }
-  // a dipole within 20° of "against the wind" whose cylinder radius sqrt(mu/(2 pi U)) is at least 1.5 core radii
+  // a dipole within 20° of "against the wind" whose cylinder radius sqrt(mu/(2 pi U)) exceeds the core radius (see elemNote)
   function closesBody(en) {
     if (en.type !== "dipole" || !en.q) return false;
     const be = Math.round((en.beta || 0) * 180 / Math.PI), U = baseWind(en.x, en.z);
-    return Math.abs(be - 180) <= 20 && U >= 0.5 && Math.sqrt(en.q / (2 * Math.PI * U)) >= 1.5 * S.truth.core;
+    return Math.abs(be - 180) <= 20 && U >= 0.5 && Math.sqrt(en.q / (2 * Math.PI * U)) > S.truth.core;
+  }
+  // how far inside the hull of the nodes a point lies (m); −1 outside
+  function hullDepth(x, z) {
+    if (!PM.inPoly(hull, x, z)) return -1;
+    let d = Infinity;
+    for (let i = 0, j = hull.length - 1; i < hull.length; j = i++) {
+      const x0 = hull[j][0], z0 = hull[j][1], ex = hull[i][0] - x0, ez = hull[i][1] - z0;
+      const t = Math.max(0, Math.min(1, ((x - x0) * ex + (z - z0) * ez) / (ex * ex + ez * ez || 1)));
+      d = Math.min(d, Math.hypot(x - x0 - t * ex, z - z0 - t * ez));
+    }
+    return d;
+  }
+  const isStd = () => STD_KEYS.every(k => getK(S, k) === getK(stdState(), k));
+  function restoreStd() {                      // back to the settings under which the score missions count; the scene stays
+    if (!build() || isStd()) return;
+    pushUndo();
+    STD_KEYS.forEach(k => setK(S, k, getK(stdState(), k)));
+    afterChange("truth.U0"); renderSel();
   }
   let missNow = [], missSig = "";
   function drawMissions(sc) {
     const el = root.querySelector("[data-o=miss]");
     if (!el) return;
-    const blocks = S.truth.elems.filter(e => e.q), c = { sc, blocks, terrain: S.truth.terrain, cyl: blocks.some(closesBody) };
-    missNow = MISSIONS.map(m => !!m.ok(c));
+    const blocks = S.truth.elems.filter(e => e.q), std = isStd();
+    const low = T ? nodes.filter(n => n.kind === "drone" && n.z - T.ground(n.x) < LOW_H).length : 0;
+    const c = { sc, blocks, terrain: S.truth.terrain, low, cyl: blocks.some(closesBody), depth: e => hullDepth(e.x, e.z) };
+    missNow = MISSIONS.map(m => (std || !m.std) && !!m.ok(c));
     if (!ephemeral) missNow.forEach((v, i) => { if (v) missionDone[MISSIONS[i].id] = true; });
-    const done = MISSIONS.map((m, i) => ephemeral ? missNow[i] : !!missionDone[m.id]), sig = done.join();
+    const done = MISSIONS.map((m, i) => ephemeral ? missNow[i] : !!missionDone[m.id]);
+    const held = !std && MISSIONS.some((m, i) => m.std && !done[i]);   // open score missions wait for the settings of the start
+    const sig = done.join() + held;
     if (sig === missSig) return;
     missSig = sig;
     const next = MISSIONS.find((m, i) => !done[i]), n = done.filter(Boolean).length;
     el.innerHTML = `<div class="pl-mh"><span>Missions</span><b>${n} of ${MISSIONS.length}</b></div><ul>${MISSIONS.map((m, i) =>
       `<li class="${done[i] ? "done" : ""}"><i aria-hidden="true">${done[i] ? "✓" : "○"}</i><span><b>${esc(m.name)}:</b> ${esc(m.text)}${done[i] ? " (done)" : ""}</span></li>`).join("")}</ul>
-      <p class="pl-mhint">${next ? `<b>Hint for “${esc(next.name)}”:</b> ${esc(next.hint)}` : "All four done. Now build something of your own."}</p>`;
+      <p class="pl-mhint">${next ? `<b>Hint for “${esc(next.name)}”:</b> ${esc(next.hint)}` : "All four done. Now build something of your own."}</p>${held
+      ? `<p class="pl-mstd">Missions 1 to 3 count only with the wind, the sound speed, the core radius and the measurement settings of the start. <button type="button" class="btn small" data-act="std">Restore them</button></p>` : ""}`;
   }
   function drawMetrics() {
     if (compact && build()) { $("[data-o=metrics]").innerHTML = ""; return; }   // home page: the score card replaces the chips
@@ -1575,7 +1703,7 @@ function Playground(root, expId, opt) {
       chip("Data N_d : unknowns N_m", `${nd} : ${nm}`, "Counting as in (41): data per window against coefficients (ψ and δc)"),
       `<div class="pl-stat${x2cls}" title="Data misfit per datum; ≈ 1 when the data are fitted to their noise level"><span>χ²/N_d</span><b>${isFinite(x2) ? x2.toFixed(2) : "—"}</b><small>${x2txt}</small></div>`,
       chip("Wind error in hull", isFinite(m.eU) ? `${m.eU.toFixed(2)} m/s` : "—", "RMS of |U_rec − U_true| inside the convex hull of the nodes"),
-      chip("Wind varies by", isFinite(m.vU) ? `${m.vU.toFixed(2)} m/s` : "—", "RMS of |U_true − mean| inside the hull: the signal the error compares with"),
+      chip("Wind varies by", isFinite(m.vU) ? `${m.vU.toFixed(2)} m/s` : "—", "RMS of |U_true − mean wind of the whole slice| inside the hull: the signal the error compares with"),
       chip("c error in hull", isFinite(m.eC) ? `${m.eC.toFixed(3)} m/s` : "—", "RMS of c_rec − c_true inside the hull"),
       chip("Wind error, whole slice", isFinite(m.eUa) ? `${m.eUa.toFixed(2)} m/s` : "—", "RMS over everything above the ground, including extrapolation"),
       S.view.fronts !== "off" ? chip("Front offset (RMS)", !frontEmitters().length || (FR.off && !isFinite(FR.off.between)) ? "—"

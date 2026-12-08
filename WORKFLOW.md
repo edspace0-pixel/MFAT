@@ -180,6 +180,55 @@ horizontal page overflow at 640 px, all 45 figures theme-aware.
   *Experiment 8* moved two masts (x = 95, 165, 280 instead of 100, 170, 250): one mast pair had been hidden by only
   6 cm of ground, which made the count fragile. Now the crest hides masts 4 and 5 from masts 1 to 3 by at least 1.5 m.
   Its text was corrected (mean slope 15°, not 18°; why the upper plateau is not level) and re-measured.
+- **2026-12-08 — Flow builder, second pass: robust missions, staged update, ray cache.**
+  *Missions.* Probe results of a review run that the usage limit had stopped showed that three missions could be
+  ticked off without doing what they ask: "Catch a vortex" by a clockwise vortex (74 %) or by a vortex outside the
+  hull (67–84 %), "Boundary layer" by the exponent α = 0.5 alone (93 %), "Plateau step" by switching the noise off
+  (90 %). Now missions 1 to 3 (`std: true`) count only while the settings in `STD_KEYS` (wind, profile, sound speed,
+  core radius, data and inversion settings) equal the builder's start; the card says so and offers "Restore them".
+  The review of this pass (below) found more ways around the goals, and that the score of one scene scatters by 2–3
+  points between noise draws, so that the first goals (90 %, 70 %, 90 %) were partly a matter of luck: the single
+  drone that had been recommended solved "Plateau step" in 2 of 40 draws. The goals now name what the player places:
+  87 % on flat ground and 88 % on the step, each "with two drones less than 40 m above the ground" (`LOW_H`,
+  `c.low`), and 70 % with a counter-clockwise vortex of at least 400 m²/s as the only block, on flat ground, 30 m or
+  more inside the hull (`hullDepth`). The self-test holds three scenes that must pass and seven that must not; the
+  statistics over 40 noise draws are in section 8.
+  *Staged update.* Dragging a block used to run the whole chain in every frame (rays, inversion, posterior std:
+  43–300 ms). Now a block on the move, a block slider or a wind slider (`QUICK_KEYS`) renews only the true field
+  (`truthOnly()`: 4 ms with one block, 17 ms with eight); field 2 keeps the last measurement, and the score, its
+  detail line and the chips are pale (`stale`, class `pl-lag`) until the full update, which follows 110 ms after
+  the last move (`SETTLE`), at pointer release, or before any other computation. The catch-up runs from a timer that calls `runNow(4)` directly. A first
+  version scheduled an animation frame from the timer; in a covered browser pane almost no frames arrive after
+  canvas changes, and field 2 stayed behind. While field 2 is behind, its Error view compares with the true field of
+  the last measurement (`G.meas`), not with the moving one, and a running Auto γ stops ("interrupted: the scene
+  changed"), as it did before the staged update.
+  *Ray cache.* `PM.synthesize(T, nodes, D, cache)` keeps the noise-free data of every node pair (`pairExact`) under
+  the key data model | step size | both positions; the UI clears the map when the true field changes (`truthSig`).
+  Moving one node traces only its own pairs again: 23–66 ms per update instead of 35–300 ms. The data are
+  bit-identical with and without the cache (section 15 of `tools/play_test.html`; `py tools/play_test.py`: 70 checks).
+  *Texts.* The builder text says what follows at once and what after a pause, states the missions rule, and explains
+  why the clockwise vortex scores 74 % against 57 % (same error, larger variation; section 8). The dipole note and
+  the Cylinder mission use the exact condition for a closed body: √(μ/(2πU)) above the core radius (the smoothed
+  dipole then reverses the wind at its centre). The body is a circle, smaller than the ideal one: 27 % at 1.2 core
+  radii, 8 % at 1.5, 1 % at 2; from 1.5 core radii on the note calls it a cylinder. Three long formulas of the model
+  text are multi-line.
+  *Review.* Three independent reviewers read the diff of this pass (state machine, numerics, missions and texts) and
+  ran their own probes. Ray cache: no defect (975 model calls and 6,800 UI actions, bit-identical to uncached data).
+  Found and fixed: Auto γ was no longer interrupted when a block or a wind slider moved during its run and then
+  showed the leave-out curve of the old scene (a quick update does not replace the model `M`, which was the only
+  thing the loop compared; it now also stops on `stale || level >= 2`). Delete or Backspace while a block is held
+  left the drag on a wrong index: an error on every pointer move, or the neighbouring block jumped (`drag = null`
+  in `removeElem`, `clearElems`, `removeNode`, `restore`). While field 2 was behind, its Error view mixed the old
+  reconstruction with the new true field, and only the big score number was pale. The dipole note said "no closed
+  body yet" below 1.5 core radii although field 1 showed a closed body. The mission loopholes are listed in
+  section 8. Every fix was confirmed by re-running the reviewer's own script against the new state.
+  *Narrow windows* (done in passing; the user then called this unimportant for now). Below 820 px the home page was
+  1800 px wide: the one-line text box of the compact builder took the width of its longest line (`align-items:start`
+  in a column flex box). Two reference pages were wider than a phone because the hidden MathML copies of formulas in
+  a wide table stuck out of the scrolling wrapper (`position:relative` on the boxes that scroll sideways clips them).
+  All 20 page types now have scrollWidth = window width at 320, 390 and 768 px. A reported "display formulas are cut
+  off by 3–5 px" was a false alarm: `scrollHeight` exceeds `clientHeight` by the font's line box, not by ink (46
+  formulas of Part 4 rendered with and without clipping: no pixel differs).
 
 ## 6. Issues found in the PDF (marked "≠ PDF" on the site)
 
@@ -251,12 +300,19 @@ Numbers from the six experiments; they are specific to a 400 m × 200 m slice wi
 
 - **A boundary layer shadows the ground.** With `u ∝ (z+2 m)^0.2`, 8 m/s at 100 m, the three mast-to-mast pairs lose
   their upwind ray (refraction away from the ground). 18 of 21 pairs remain and 84 % of the wind's variation in the
-  hull is recovered (error 0.19 of 1.16 m/s). Two drones at 35 m height bring it to 90–92 %.
-- **Smooth and broad is recoverable, compact is not.** One block in the middle of the field: stagnation flow
-  (linear wind) 88 %; vortex of 400 m²/s with a 15 m core 57 % (uniform wind, core 8/15/25/40 m: 39/56/73/82 %);
-  dipole 3000 m³/s 77 %, 8000 m³/s 58 %. Three more nodes around the vortex give 73 %.
+  hull is recovered (error 0.19 of 1.16 m/s). Two drones 20 to 35 m above the ground bring it to about 89 %, three
+  to about 90 % (medians over 40 noise draws; a single draw differs by up to 3 points, see below).
+- **Smooth and broad is recoverable, compact is not.** One block at (200, 90), the stagnation flow on the ground
+  below it: stagnation flow (linear wind) 88 %; vortex of 400 m²/s with a 15 m core 57 % (uniform wind, core
+  8/15/25/40 m: 39/56/73/82 %); dipole 3000 m³/s 77 %, 8000 m³/s 58 %. Three more drones around the vortex give
+  71–77 % (medians over 40 noise draws, four positions of the vortex).
+- **The score depends on the sense of the vortex, the error does not.** In the boundary layer the counter-clockwise
+  vortex scores 57 % (error 0.48 of 1.14 m/s variation), the clockwise one 74 % (0.49 of 1.87 m/s). A clockwise
+  vortex blows with the wind above its centre and against it below, as the shear does, so the variation of the sum is
+  larger while the error stays. With 800 m²/s: 50 % and 67 %. In uniform wind the two senses give 56 % and 55 %. Keep this in
+  mind when a score is used as a goal: a mission that only asks for "a vortex" is easier with the clockwise one.
 - **A source cannot be represented.** The reconstruction uses a stream function, so it contains only winds with
-  ∇·U = 0. One source of 400 m²/s: 36 %, and extra nodes do not help (38 % with three more drones). This is a
+  ∇·U = 0. One source of 400 m²/s: 36 %, and extra nodes do not help (34–38 % with three more drones). This is a
   property of the 2D model: in three dimensions a slice can gain air from the side.
 - **The classic bodies are below the resolution.** Half-body, Rankine oval and cylinder (dipole against the wind,
   radius √(μ/(2πU)) = 18 m) look like the textbook pictures in field 1 and score 10 % or less.
@@ -265,7 +321,35 @@ Numbers from the six experiments; they are specific to a 400 m × 200 m slice wi
 - **A steep profile at the ground is a representation limit.** In experiment 8 with the boundary layer, χ²/N_d rises
   to 1.4 also when the data come from the linear kernels: the splines with their smoothness prior cannot follow the
   profile near the ground. It is not ray bending.
-- **Mission layouts that were tried** (so that the goals are known to be reachable): boundary layer 90 %: add drones
-  at (302, 35) and (132, 35); vortex 70 %: vortex +400 at (200, 90), then drone (166, 35), mast at x = 268, drone
-  (200, 150) → 73 %; plateau step 90 %: add a drone at (200, 70) → 91 %; cylinder: uniform profile, 4 m/s, core 8 m,
-  dipole 8000 m³/s, axis 180°.
+- **The score of one scene scatters by 2–3 points from one noise draw to the next** (40 draws through `data.seed`;
+  minimum / median / maximum): flat ground, scene of the start 80.6 / 83.5 / 85.8 %; plateau step 81.0 / 86.3 /
+  89.1 %; vortex at (200, 90) 53.7 / 56.9 / 59.2 %. A goal one or two points above the start is reached by luck in
+  some draws, and a layout that passes in the default draw can fail in most others: one drone above the slope of the
+  step, at (200, 70), shows 91 % in the default draw; its median is 88.0 % (84.4–90.7). The order in which nodes are
+  added matters too, because the node ids seed the noise: drones at (302, 35) and (132, 35) give 89.6 % in this order
+  and 88.0 % in the other.
+- **Mission layouts** (so that the goals are known to be reachable; settings of the start, which missions 1 to 3
+  require; counted with the page's own mission flags over 40 noise draws).
+  *Boundary layer*, 87 % on flat ground with two drones less than 40 m above the ground: (130, 20) + (270, 20) 40 of
+  40; (130, 25) + (270, 25), (100, 30) + (300, 30) and (132, 35) + (302, 35) 39 each; (160, 35) + (240, 35) 36;
+  (80, 39) + (200, 39) 34. Two low drones in a corner, (20, 20) + (30, 35): 18. Scene of the start: 0.
+  *Catch a vortex*, 70 % with a vortex of +400 m²/s as the only block: vortex at (200, 90), drones at (170, 50),
+  (230, 50), (200, 130): 40 of 40 (median 76.6 %); the same pattern around a vortex at (150, 100): 37. The vortex
+  alone: 0 (at most 59.2 %). After mission 1 only one more node fits (limit 10), so the hint says to move drones.
+  *Plateau step*, 88 % with two low drones: (100, 20) + (300, 55) 34 of 40; (120, 20) + (280, 55) 35; with a third
+  drone above the slope at (200, 70) or (200, 50) 39. Two low drones in a corner: 22. Scene of the start: 0. The
+  single drone at (200, 70): 0, because it is not low. Step height slider at 10 m with the drones of mission 1: 26.
+  *Cylinder*: uniform profile, 4 m/s, core 8 m, dipole with its axis at 180°. It ticks once √(μ/(2πU)) exceeds the
+  core radius (μ above 1608 m³/s); 8000 m³/s gives the 18 m cylinder of the text.
+  Missions 1 and 3 discriminate softly: two low drones help wherever they are (their low rays cross the whole
+  field), so a careless placement still passes in about half of the draws. A sharper goal would need a score that
+  scatters less, for example the mean over several noise draws.
+- **What a mission must exclude** (each of these had ticked a mission off before its rule existed). Closed by the
+  rule "settings of the start" and the conditions on the vortex: a clockwise vortex (74 %), a vortex outside the
+  hull (67–84 %), the exponent α = 0.5 with no extra node (93 %), the plateau step with the noise switched off
+  (90 %). Found by the review of the second pass: a second block that adds variation (vortex + stagnation flow of
+  0.02 s⁻¹: 79 %; the error stays 0.49 m/s, the variation doubles to 2.29 m/s); a vortex on the hill top (70 %: its
+  mirror image nearly cancels it, so there is little to recover); four of the seven start nodes removed, so that the
+  hull lies above 90 m and misses the boundary layer (91 %); a lucky noise draw (plateau step up to 89 % with
+  nothing added). Hence the vortex as the only block on flat ground, and for missions 1 and 3 an ingredient (two
+  low drones) besides the score.

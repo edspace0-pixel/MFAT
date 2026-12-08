@@ -16,12 +16,20 @@ variation, inside the dashed hull of the nodes, that field 2 gets right.</p>
 <ul>
 <li><b>Build:</b> click a building block above field 1, then click into the field. Drag it, set its strength in the
 line below the field, remove it again. The blocks are the entries of the table of potential flows from an
-aerodynamics lecture: source and sink, vortex, dipole, stagnation flow. The wind slider is its parallel flow.</li>
+aerodynamics lecture: source and sink, vortex, dipole, stagnation flow. The wind slider is its parallel flow.
+While a block or a wind slider moves, field 1 follows at once. Field 2 and the score need a new measurement; they
+follow as soon as you pause or let go. Until then the score and the other numbers of the last measurement are
+pale.</li>
 <li><b>Measure:</b> add microphones and drones to field 2 in the same way, or drag the ones that are there.</li>
-<li><b>Missions:</b> four goals stand beside the fields. The page ticks them off by itself.</li>
+<li><b>Missions:</b> four goals stand beside the fields. The page ticks them off by itself. The first three ask for
+a score and name what you have to place for it. They count only with the wind, the sound speed, the core radius and
+the measurement settings of the start, so the score has to come from where you put the nodes. If you have changed one
+of these settings, a button in the card restores them. A score changes by 2 to 3 points from one noise draw to the
+next (button <i>New noise draw</i>), so a layout that just misses a goal can reach it with the next draw.</li>
 </ul>
 <details class="x"><summary>What sound recovers, block by block</summary><div class="xb">
-<p>Each number is for the scene at the start plus one block in the middle of the field.</p>
+<p>Each number is for the scene at the start plus one block at \(x = 200\) m, \(z = 90\) m. The stagnation flow
+sits on the ground below that point.</p>
 <ul>
 <li><b>No block: 84 %.</b> Only the wind profile is there, \(u\propto(z+2\,\mathrm m)^{0.2}\) with 8 m/s at 100 m.
 Three of the 21 pairs are missing: the pairs between two masts. Close to the ground the wind grows quickly with
@@ -30,8 +38,13 @@ This is a shadow zone, as in <a href="#/play/e4">experiment 4</a>. Drones at low
 <li><b>Stagnation flow</b> (\(a = 0.01\ \mathrm{s^{-1}}\)): 88 %. Its wind is linear in \(x\) and \(z\). Such a field
 costs the prior nothing (<a href="#/eq/47">(47)</a>), and every pair measures it without error
 (<a href="#/eq/33">(33)</a>).</li>
-<li><b>Vortex</b> (\(\Gamma = 400\ \mathrm{m^2/s}\)): 57 %. Its swirl is concentrated in a core of 15 m, finer than
-the mesh of sound paths. More nodes around it raise the score, and so does a larger core radius.</li>
+<li><b>Vortex</b> (\(\Gamma = 400\ \mathrm{m^2/s}\), counter-clockwise): 57 %. Its swirl is concentrated in a core
+of 15 m, finer than the mesh of sound paths. More nodes around it raise the score, and so does a larger core
+radius.</li>
+<li><b>The same vortex, clockwise:</b> 74 %, although sound recovers it no better. The error is 0.5 m/s in both
+cases. The score is the share of the wind's variation that is recovered, and the variation differs. A clockwise
+vortex blows with the wind above its centre and against it below, the same way the boundary layer shears, so the two
+add up: 1.9 m/s of variation instead of 1.1 m/s. In uniform wind the two senses score nearly the same: 56 % and 55 %.</li>
 <li><b>Dipole</b> (\(\mu = 3000\ \mathrm{m^3/s}\)): 77 %. At \(8000\ \mathrm{m^3/s}\) it is 58 %, for the same reason
 as the vortex.</li>
 <li><b>Source</b> (\(Q = 400\ \mathrm{m^2/s}\)): 36 %, and no layout of nodes repairs it. A source adds air inside the
@@ -48,7 +61,8 @@ contain a source. In a real wind, air can enter a slice from the side. This 2D m
 <li><b>Rankine oval:</b> a source and, downstream of it, a sink of the same strength.</li>
 <li><b>Cylinder:</b> a dipole with its axis at 180°, against the wind. The closed streamline is a circle of radius
 \(\sqrt{\mu/(2\pi U)}\): 18 m for \(\mu = 8000\ \mathrm{m^3/s}\) and 4 m/s. On top of it the wind is about twice the
-oncoming one.</li>
+oncoming one. The body closes once this radius exceeds the core radius. Close to that limit it is smaller than the
+circle, because the core smooths the dipole: 8 % smaller at 1.5 core radii, about 1 % from 2 core radii on.</li>
 <li><b>Cylinder with lift:</b> add a clockwise vortex at the same place. Both stagnation points move to the lower
 side.</li>
 </ul>
@@ -241,9 +255,11 @@ the stream function (per unit speed) of uniform flow past a doublet buried at de
 \(H a = h_0(h_0 + a)\). Any \(\psi\) that vanishes at \(\eta = 0\) has no flow through the ground.</p>
 <p>The <i>plateau step</i> uses a different \(\eta\): uniform flow plus a uniform sheet of sources along the base of
 the slope, between \(x_1\) and \(x_2\),
-\[ \eta(x,z) = z + \frac{s}{\pi}\Big[F(x - x_1, z) - F(x - x_2, z)\Big] - H,
-\qquad F(u,z) = u\,\operatorname{atan2}(z,u) + z\ln\sqrt{u^2 + z^2},
-\qquad s = \frac{H}{x_2 - x_1}. \]
+\[ \begin{gathered}
+\eta(x,z) = z + \frac{s}{\pi}\Big[F(x - x_1, z) - F(x - x_2, z)\Big] - H, \\
+F(u,z) = u\,\operatorname{atan2}(z,u) + z\ln\sqrt{u^2 + z^2},
+\qquad s = \frac{H}{x_2 - x_1}.
+\end{gathered} \]
 Here \(\eta = 0\) is exactly flat upstream of the slope and climbs between \(x_1\) and \(x_2\), a little less
 steeply than \(s\): with \(H = 40\) m and a 120 m slope it gains 32 m there, 15° on average. Behind the slope it
 approaches the upper level \(H\) like \(1/x\). Far upstream \(\eta \to z\) and far downstream \(\eta \to z - H\): the
@@ -254,12 +270,19 @@ profile, the power law \(u \propto \big((\eta + 2\,\mathrm m)/102\,\mathrm m\big
 \(\eta = 100\) m.</li>
 <li><b>Building blocks</b> (the builder): each \(\eta\) above is the imaginary part of a complex potential per unit
 speed, \(F_t(Z) = \phi_t + \mathrm i\,\eta\) with \(Z = x + \mathrm iz\):
-\[ F_t = Z \ \ (\text{flat}),\qquad F_t = Z + \frac{H a}{Z - (x_c - \mathrm ia)} \ \ (\text{hill}),\qquad
-F_t = Z + \frac{s}{\pi}\Big[(Z - x_1)\ln(Z - x_1) - (Z - x_2)\ln(Z - x_2)\Big] - \mathrm iH \ \ (\text{step}). \]
+\[ \begin{aligned}
+F_t &= Z &&\quad (\text{flat}), \\[3pt]
+F_t &= Z + \frac{H a}{Z - (x_c - \mathrm ia)} &&\quad (\text{hill}), \\[3pt]
+F_t &= Z + \frac{s}{\pi}\Big[(Z - x_1)\ln(Z - x_1) - (Z - x_2)\ln(Z - x_2)\Big] - \mathrm iH &&\quad (\text{step}).
+\end{aligned} \]
 \(W = F_t(Z)\) maps the air onto the upper half plane, in which the ground is the straight line \(\eta = 0\). A block
 at \(Z_k\) is placed at \(W_k = F_t(Z_k)\) in that plane, with the potentials of the table:
-\[ \frac{Q}{2\pi}\ln(W - W_k)\ \ (\text{source, sink}),\qquad -\mathrm i\,\frac{\Gamma}{2\pi}\ln(W - W_k)\ \ (\text{vortex}),\qquad
--\frac{\mu\,e^{\mathrm i\beta}F_t'(Z_k)}{2\pi}\,\frac{1}{W - W_k}\ \ (\text{dipole}),\qquad \frac a2\,(W - \phi_0)^2\ \ (\text{stagnation flow}). \]
+\[ \begin{aligned}
+&\frac{Q}{2\pi}\ln(W - W_k) &&\quad (\text{source, sink}), \\[3pt]
+&-\mathrm i\,\frac{\Gamma}{2\pi}\ln(W - W_k) &&\quad (\text{vortex}), \\[3pt]
+&-\frac{\mu\,e^{\mathrm i\beta}F_t'(Z_k)}{2\pi}\,\frac{1}{W - W_k} &&\quad (\text{dipole}), \\[3pt]
+&\frac a2\,(W - \phi_0)^2 &&\quad (\text{stagnation flow}).
+\end{aligned} \]
 Each block gets a mirror image at \(\overline{W_k}\), which keeps \(\eta = 0\) a streamline: a source is mirrored by a
 source, a vortex by a vortex that turns the other way. The stagnation flow is centred on the ground (\(\phi_0\) real)
 and needs no image. The wind in the picture is \(u - \mathrm iw = (\mathrm dF/\mathrm dW)\,F_t'(Z)\). Sources and
@@ -361,6 +384,8 @@ divergence-free also inside their cores; the flux out of a source is \(Q\) and t
 <li>the ghost changes no datum of the linear model (\(D\) to about \(10^{-14}\) m/s, directions and local slowness to
 about \(10^{-10}\));</li>
 <li>leave-pair-out by the Woodbury formula equals refitting without the pair;</li>
+<li>reused rays: when one node moves, only the rays of its own pairs are traced again; the data are identical, bit
+for bit, to tracing every pair;</li>
 <li>exact-ray data approach the linear model at least quadratically as the fields get weaker;</li>
 <li>fronts: in a uniform field every ray-fan point lies on the drifting sphere (10) to about \(10^{-12}\) m; in a linear
 \(c(z)\) the travel time to every point matches the exact formula to about \(10^{-12}\) s; the reconstructed-field fans

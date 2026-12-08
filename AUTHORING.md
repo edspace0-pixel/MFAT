@@ -273,6 +273,32 @@ Three files, kept apart so that each can change alone:
   the palette (`TOOLS`), the per-type slider ranges (`ELEM`), the presets (`PRESETS`) and the missions (`MISSIONS`)
   are tables at the top of `js/play_ui.js`. A mission must be reached by hand before it is written down; note the
   layout in `WORKFLOW.md`.
+- **Missions must not be reachable by a setting.** A mission with `std: true` counts only while the settings in
+  `STD_KEYS` equal the builder's start (`stdState()`); otherwise the card shows a note with the button "Restore them"
+  (`restoreStd()`). Give this flag to every mission whose goal is a score, and state in `ok` what the text states
+  (the vortex mission checks the sense of rotation, that the vortex is the only block and, with `hullDepth()`, that
+  it sits inside the hull). The missions compare the rounded score that the card shows. `selfTest()` holds, per
+  mission, one scene that must pass and scenes that must not; add both for a new mission.
+- **A score goal names what the player places, and is set from many noise draws.** The score of one scene scatters
+  by 2 to 3 points between noise draws. A goal one or two points above the start is then reached by luck, and a
+  layout that passes in the default draw can fail in most others. Put the ingredient into `ok` and into the mission
+  text (missions 1 and 3: `c.low >= 2`, two drones less than `LOW_H` m above the ground). Then measure over 40 draws
+  (`p.state().data.seed = s; p.flush(null, 3); p.missions()` for s = 1 … 40): the scene of the start must never
+  pass, the layout of the hint in about nine of ten draws. Note the counts in `WORKFLOW.md`, section 8.
+- **Staged update.** `schedule(lv, quick)` with the levels 0 draw, 1 solve, 2 model, 3 data, 4 true field. With
+  `quick` (a block on the move, a block slider, a range input listed in `QUICK_KEYS`) only field 1 is recomputed
+  (`truthOnly()`); field 2 and the score are marked as behind (`stale`, class `pl-lag`) and follow `SETTLE` ms after
+  the last move, at pointer release, or before any other computation. While they are behind, every number of the
+  last measurement is pale (score, detail line, chips), the Error view compares with the true field of that
+  measurement (`G.meas`), and a running `autoGamma()` stops. Anything new that reads `G`, `M` or `sol` together with
+  the true field must make the same choice: the last measurement, or wait. The catch-up runs from a timer that calls
+  `runNow(4)`; do not make it wait for an animation frame, because a hidden or covered page gets almost none. In a
+  script, `p.quick()` does what a dragged block does, `p.stale()` tells whether field 2 is behind, and
+  `p.flush(null, 4)` always computes everything.
+- **Ray cache.** `PM.synthesize(T, nodes, D, cache)` reuses the noise-free data of the node pairs that did not move.
+  The key holds the data model, the step size and both positions; the UI clears the map when the true field changes
+  (`truthSig`). A new setting that changes the rays belongs into the key or into `truthSig`. Section 15 of
+  `tools/play_test.html` checks that the data are bit-identical with and without the cache.
 - **Pair counts quoted in a text are guarded.** `QUOTED` in `selfTest()` (`js/play_ui.js`) holds the pair counts that
   the builder text and experiment 8 state. If you change a layout, the model or such a sentence, update both; the
   self-test in `check.py --all` fails otherwise.
@@ -283,6 +309,8 @@ Three files, kept apart so that each can change alone:
   are the page's) and prints what it returns. In a script: `const p = MFAT.playground.current();
   p.loadExp("build", true); p.addElem("vccw", 200, 90); p.addNodeAt("drone", 166, 35); const r = p.flush(null, 4);`
   gives `r.eU`, `r.vU`, `r.chi2`, `r.pairs`; `p.missions()` and `p.notes()` return the mission states and the
-  lecture lines of the blocks. After changing `p.state()` directly, call `p.sync()`.
+  lecture lines of the blocks. `p.addElem` and `p.addNodeAt` first run a pending full update, so that the item is
+  placed on the terrain of the scene just loaded. After changing `p.state()` directly, call `p.sync()`, and
+  `p.flush(null, 4)` before you add items to a terrain you changed that way.
 - **Long edits on Windows:** a shell command longer than a few thousand characters is refused. Write the patch as a
   Python file and run it with `py`, instead of a long heredoc.

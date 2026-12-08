@@ -469,6 +469,78 @@ details.pl-expd[open] > summary .g{white-space:normal; color:var(--ink)}
 .pl-ftime input{width:min(1.8rem,40vw); accent-color:var(--accent)}
 .pl-ftime .val{font-variant-numeric:tabular-nums; color:var(--muted); min-width:.64rem}
 
+/* ---- Playground, flow builder (root class pl-build): field 1 above field 2, palettes, side column ----
+   The two fields are stacked and each is twice as wide as high, so the board is about as high as it is wide plus the
+   rows around the canvases. Its width --plw therefore follows the height of the window. */
+.pl-root [hidden]{display:none !important}
+.pl-bbar{display:flex; flex-wrap:wrap; align-items:center; gap:.06rem .1rem; margin:.1rem 0 .08rem; font-size:.135rem}
+.pl-bl{font-size:.115rem; font-weight:800; letter-spacing:.07em; text-transform:uppercase; color:var(--muted)}
+.pl-bend{margin-left:auto; display:inline-flex; flex-wrap:wrap; gap:.06rem; align-items:center}
+.pl-compact.pl-build .pl-chips{display:none}
+.pl-build .pl-main{display:grid; grid-template-columns:minmax(0, var(--plw)) minmax(2.5rem, 1fr); grid-template-rows:auto auto auto 1fr;
+  grid-template-areas:"panels bars" "panels read" "panels side" "panels exp"; gap:.1rem .2rem; align-items:start;
+  --plw:clamp(4.4rem, calc(100vh - var(--hdr) - 2.9rem), 13rem)}
+.pl-build .pl-bars{grid-area:bars; margin:0}
+.pl-build .pl-panels{grid-area:panels; grid-template-columns:minmax(0,1fr); max-width:none; gap:.06rem}
+.pl-build .pl-readout{grid-area:read; margin:0; min-height:3.5em}
+.pl-side{grid-area:side; display:flex; flex-wrap:wrap; gap:.1rem; align-items:flex-start; min-width:0; max-width:8rem}
+.pl-side .pl-fs{flex:1 1 2.5rem}
+.pl-build .pl-main > .pl-exp{grid-area:exp; margin:.04rem 0 0; min-width:0}
+/* one column: the two fields first, then score and wind, then the view options, the readout and the text */
+@media (max-width:820px){
+  .pl-build .pl-main{display:flex; flex-direction:column; gap:.1rem}
+  .pl-build .pl-panels{order:1} .pl-build .pl-side{order:2; max-width:none} .pl-build .pl-bars{order:3}
+  .pl-build .pl-readout{order:4} .pl-build .pl-main > .pl-exp{order:5}
+}
+/* a finger on a field scrolls the page; once a tool is armed or an item is selected (class pl-hold) it drags */
+.pl-build .pl-panel canvas{touch-action:pan-y}
+.pl-build.pl-hold .pl-panel canvas{touch-action:none}
+.pl-elnote{flex:1 1 2rem; min-width:0}
+.pl-miss{flex:1 1 100%; background:var(--panel); border:1px solid var(--line); border-radius:.12rem; padding:.07rem .14rem .09rem; box-shadow:var(--shadow); font-size:.13rem}
+.pl-miss:empty{display:none}
+.pl-mh{display:flex; justify-content:space-between; align-items:baseline; gap:.1rem}
+.pl-mh span{font-size:.115rem; font-weight:800; letter-spacing:.07em; text-transform:uppercase; color:var(--muted)}
+.pl-mh b{font-variant-numeric:tabular-nums; color:var(--muted); font-weight:650}
+.pl-miss ul{list-style:none; margin:.04rem 0 0; padding:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(2.7rem, 1fr)); gap:.02rem .18rem}
+.pl-miss li{display:flex; gap:.06rem; align-items:baseline; margin:0}
+.pl-miss li i{font-style:normal; flex:0 0 auto; width:.14rem; text-align:center; color:var(--muted)}
+.pl-miss li.done i{color:var(--ok); font-weight:800}
+.pl-miss li.done > span{color:var(--muted)}
+.pl-mhint{margin:.05rem 0 0; color:var(--muted); max-width:118ch}
+.pl-build .pl-pt{display:flex; flex-wrap:wrap; align-items:center; gap:.04rem .1rem; margin:0 0 .04rem; min-height:.3rem}
+.pl-tools{display:inline-flex; flex-wrap:wrap; gap:.05rem}
+.pl-tool{font:inherit; font-size:.13rem; line-height:1.25; display:inline-flex; align-items:center; gap:.05rem; padding:.035rem .1rem .035rem .07rem;
+  border-radius:.99rem; border:1px solid var(--line); background:var(--panel); color:var(--ink); cursor:pointer; box-shadow:var(--shadow)}
+.pl-tool svg{width:.17rem; height:.17rem; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; flex:0 0 auto}
+.pl-tool:hover{border-color:var(--accent)}
+.pl-tool.on{background:var(--accent); color:var(--badge-ink); border-color:transparent}
+.pl-tool[disabled]{opacity:.5; pointer-events:none}
+@media (pointer:coarse){ .pl-tool{min-height:.4rem; padding-left:.1rem; padding-right:.13rem} }
+.pl-arm-t canvas[data-panel=truth],.pl-arm-m canvas[data-panel=right]{outline:2px solid var(--accent)}
+.pl-selbar{display:flex; flex-wrap:wrap; align-items:center; gap:.03rem .12rem; min-height:.3rem; font-size:.13rem; margin:.03rem 0 0}
+.pl-selbar b{white-space:nowrap}
+.pl-selbar .val{font-variant-numeric:tabular-nums; color:var(--muted); white-space:nowrap}
+.pl-selrng{display:inline-flex; align-items:center; gap:.06rem; flex:1 1 1.7rem; max-width:2.8rem; min-width:0}
+.pl-selrng input{flex:1 1 .5rem; min-width:.5rem; width:.5rem; accent-color:var(--accent)}
+.pl-selrng .val{min-width:.76rem}
+.pl-selbar .btn.small{padding-top:2px; padding-bottom:2px}
+.pl-dim,.pl-vl{color:var(--muted)}
+.pl-armed{color:var(--accent); font-weight:650}
+.pl-flash{color:var(--warn); font-weight:650}
+.pl-build .pl-panel > .pl-legend{display:none}
+.pl-legends{display:grid; grid-template-columns:repeat(auto-fit, minmax(2.2rem, 1fr)); gap:.04rem .24rem}
+.pl-legends .pl-legend{margin-top:.02rem}
+.pl-score{flex:1 1 100%; background:var(--panel); border:1px solid var(--line); border-left:3px solid var(--accent); border-radius:.12rem;
+  padding:.08rem .14rem .1rem; display:flex; flex-direction:column; gap:.04rem; box-shadow:var(--shadow)}
+.pl-score.good{border-left-color:var(--ok)} .pl-score.warn{border-left-color:var(--warn)}
+.pl-sc1{display:flex; align-items:baseline; justify-content:space-between; gap:.12rem; flex-wrap:wrap}
+.pl-sc1 span{font-size:.115rem; font-weight:800; letter-spacing:.07em; text-transform:uppercase; color:var(--muted)}
+.pl-sc1 b{font-size:.3rem; line-height:1.1; font-weight:700; font-variant-numeric:tabular-nums}
+.pl-score.good .pl-sc1 b{color:var(--ok)} .pl-score.warn .pl-sc1 b{color:var(--warn)}
+.pl-sc2{display:flex; flex-direction:column; gap:2px; font-size:.125rem; color:var(--muted)}
+/* home page: the hero and the heading stand above the board, so it gets less of the window height */
+.home-play .pl-build .pl-main{--plw:clamp(4.4rem, calc(100vh - var(--hdr) - 3.6rem), 13rem)}
+
 
 /* =========================================================================
    Shell: sidebar + full-width main. The sidebar is the site outline; below

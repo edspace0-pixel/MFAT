@@ -315,7 +315,7 @@ function sideHTML() {
     <div class="sd-sub" data-sub="p${esc(p.id)}" style="--pc:var(--p${esc(p.id)})">${p.steps.map(s => `<a href="#/p/${esc(p.id)}/${esc(s.id)}" data-id="${esc(s.id)}"><b>${esc(s.id)}</b> ${esc(s.short || s.title)}</a>`).join("")}</div>`;
   return `<a class="sd-item" data-nav="home" href="#/"><span class="sd-ic">⌂</span><span class="sd-t">Overview</span></a>
     ${MF.playground ? `<a class="sd-item" data-nav="play" href="#/play"><span class="sd-ic">▶</span><span class="sd-t">2D playground</span></a>
-    <div class="sd-sub" data-sub="play">${exps.map(e => `<a href="#/play/${esc(e.id)}" data-id="${esc(e.id)}"><b>${esc(e.id.slice(1))}</b> ${esc(e.short)}</a>`).join("")}</div>` : ""}
+    <div class="sd-sub" data-sub="play">${exps.map(e => `<a href="#/play/${esc(e.id)}" data-id="${esc(e.id)}"><b>${esc(e.no)}</b> ${esc(e.short)}</a>`).join("")}</div>` : ""}
     <div class="sd-h">Learn the scheme</div>${S.parts.map(part).join("")}
     <div class="sd-h">Look up</div>${S.refs.map(r => `<a class="sd-item" data-nav="r-${esc(r.id)}" href="#/r/${esc(r.id)}"><span class="sd-ic">${esc(r.icon || "≡")}</span><span class="sd-t">${esc(r.title)}</span></a>`).join("")}`;
 }

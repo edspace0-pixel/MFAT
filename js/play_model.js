@@ -28,6 +28,13 @@ const GLW = [0.3478548451374538, 0.6521451548625461, 0.6521451548625461, 0.34785
 // and eta = 0 is the ground: exactly flat (z = 0) upstream of the slope foot, a nearly linear ramp of slope ≈ s
 // between x1 and x2, then levelling off toward the upper plateau height H (it approaches H like 1/x, as every
 // potential-flow half-body does). Far upstream eta → z, far downstream eta → z − H: height above the local ground.
+//
+// All three are complex potentials per unit speed, F_t(Z) = phi + i eta with Z = x + i z:
+//     flat  F_t = Z,     hill  F_t = Z + H a/(Z − (xc − i a)),
+//     step  F_t = Z + (s/pi) [(Z − x1) ln(Z − x1) − (Z − x2) ln(Z − x2)] − i H,
+// and dF_t/dZ = eta_z + i eta_x. F_t maps the air above the ground onto the upper half of the (phi, eta) plane.
+// The building blocks of the flow builder (sources, vortices, dipoles: see makeTruth) live in that plane, where the
+// ground is the straight line eta = 0 and mirror images keep it a streamline.
 function makeTerrain(kind, h0, a, step) {
   if (kind === "step") {
     const H = step.H, L = step.L, xm = step.xm === undefined ? 170 : step.xm, x1 = xm - L / 2, s = H / L;
@@ -37,21 +44,27 @@ function makeTerrain(kind, h0, a, step) {
   if (kind !== "hill") return { kind: "flat", xc: LX / 2, a, H: 0, h0: 0 };
   return { kind: "hill", xc: LX / 2, a, H: h0 * (h0 + a) / a, h0 };     // top height h0: h0 (h0 + a) = H a
 }
-function etaInto(tr, x, z, o) {           // o = [eta, d eta/dx, d eta/dz]
+function etaInto(tr, x, z, o) {           // o = [eta, d eta/dx, d eta/dz, phi]
   if (tr.kind === "step") {
+    if (z === 0) z = 0;                   // −0 would put atan2 on the other side of its cut
     const u1 = x - tr.x1, u2 = x - tr.x2, q1 = u1 * u1 + z * z, q2 = u2 * u2 + z * z, k = tr.s / Math.PI;
-    const t1 = Math.atan2(z, u1), t2 = Math.atan2(z, u2);
+    let t1 = Math.atan2(z, u1), t2 = Math.atan2(z, u2);
+    // below z = 0 continue the two logarithms through the lower plateau (angles pi … 2 pi): their cuts then lie inside
+    // the terrain (x > x1, x > x2), and eta stays continuous under the plateau upstream of the slope
+    if (z < 0) { t1 += 2 * Math.PI; t2 += 2 * Math.PI; }
     const l1 = 0.5 * Math.log(q1 > 1e-18 ? q1 : 1e-18), l2 = 0.5 * Math.log(q2 > 1e-18 ? q2 : 1e-18);   // ln r
     o[0] = z + k * (u1 * t1 - u2 * t2 + z * (l1 - l2)) - tr.H;
     o[1] = k * (t1 - t2);                  // dF/du = atan2(z, u)
     o[2] = 1 + k * (l1 - l2);              // dF/dz = 1 + ln r
+    o[3] = x + k * (u1 * l1 - u2 * l2 - z * (t1 - t2));       // Re[(u + i z) ln(u + i z)] = u ln r − z theta
     return;
   }
-  if (tr.H === 0) { o[0] = z; o[1] = 0; o[2] = 1; return; }
+  if (tr.H === 0) { o[0] = z; o[1] = 0; o[2] = 1; o[3] = x; return; }
   const X = x - tr.xc, Z = z + tr.a, r2 = X * X + Z * Z, r4 = r2 * r2, Ha = tr.H * tr.a;
   o[0] = z - Ha * Z / r2;
   o[1] = 2 * Ha * X * Z / r4;
   o[2] = 1 - Ha * (X * X - Z * Z) / r4;
+  o[3] = x + Ha * X / r2;
 }
 // ground height: the root z >= 0 of g(z) = z (X² + (z+a)²) − H a (z+a); g is convex for z >= 0 and g(H) > 0,
 // so Newton from z = H converges monotonically
@@ -79,9 +92,51 @@ function groundZ(tr, x) {
 }
 
 // P: truth parameters (see play_ui.js); nodes: [{x, z}] (only the ghost needs them)
+//
+// Building blocks (P.elems, the flow builder): the entries of the table of potential-flow singularities, added to
+// the wind above. Each is defined in the (phi, eta) plane of the terrain flow, at W_k = F_t(Z_k), together with its
+// mirror image below eta = 0, so that no air crosses the ground on any terrain. With d = (phi − phi_k, eta − eta_k)
+// and r = |d| the free-space fields are
+//     source / sink   F = (Q/2pi) ln(W − W_k):           (U, V) = (Q/2pi) d g(r²)
+//     vortex          F = −i (Gamma/2pi) ln(W − W_k):     (U, V) = (Gamma/2pi) (−d_eta, d_phi) g(r²)   (Gamma > 0: counter-clockwise)
+//     dipole          F = −(mu/2pi) e^{i beta}/(W − W_k):  from psi = (mu/2pi) (d_eta cos beta − d_phi sin beta) g(r²)
+//     stagnation flow F = (A/2) (W − phi_0)², centred on the ground: (U, V) = A (phi − phi_0, −eta)         (no image needed)
+// with g(r²) = (1 − exp(−r²/a²))/r²: a core of radius a (as in the Lamb–Oseen vortex) replaces the infinite speed at
+// the centre by a smooth blob; from about 3 a outward g = 1/r² and the field is the singularity of the table. The
+// mirror image adds (U, −V) evaluated at the mirrored point (phi, −eta). Back in the picture the added wind is
+// (u − i w) = (U − i V) dF_t/dZ, that is u = U eta_z + V eta_x, w = V eta_z − U eta_x. Vortex, dipole and stagnation flow
+// come from a stream function, so they are divergence-free everywhere; a source is not (that is what a source is).
+// Because the map is conformal, a source or vortex keeps its strength; a dipole of moment mu e^{i beta} at Z_k has
+// the moment mu e^{i beta} F_t'(Z_k) in the (phi, eta) plane, and a core of radius a has the radius a |F_t'(Z_k)|.
+// Near the foot of the step F_t' → 0 (stagnation point of the terrain flow): there the core would shrink to nothing
+// in the (phi, eta) plane while |F_t'| is about 1 a few metres away, and the added wind would grow without bound.
+// So the core radius never falls below CORE_MAP_MIN a (this only acts where the terrain flow is slower than
+// 0.75 U0: around the foot of the step; on the hill |F_t'| >= 0.90).
+const CORE_MAP_MIN = 0.75;
+const coreG = (r2, a2) => { const q = r2 / a2; return q < 1e-6 ? (1 - 0.5 * q) / a2 : -Math.expm1(-q) / r2; };
+const coreGp = (r2, a2) => {               // dg/d(r²)
+  const q = r2 / a2;
+  return q < 1e-3 ? (-0.5 + q / 3 - q * q / 8) / (a2 * a2) : (q * Math.exp(-q) + Math.expm1(-q)) / (r2 * r2);
+};
 function makeTruth(P, nodes) {
   const tr = makeTerrain(P.terrain, P.h0, P.a || 80, { H: P.stepH || 40, L: P.stepL || 120, xm: P.stepX });
-  const E = [0, 0, 0];
+  const E = [0, 0, 0, 0];
+  const EL = [], coreR = P.core > 0 ? P.core : 15;
+  (P.elems || []).forEach(e => {
+    if (!e || !isFinite(e.x) || !isFinite(e.q) || !e.q) return;
+    if (e.type === "stag") {              // centred on the ground below x: its own z does not matter
+      etaInto(tr, e.x, groundZ(tr, e.x), E);
+      EL.push({ t: 3, p: E[3], k: e.q });
+      return;
+    }
+    if (!isFinite(e.z)) return;
+    etaInto(tr, e.x, e.z, E);
+    const fr = E[2], fi = E[1], fm = Math.hypot(fr, fi), aW = coreR * Math.max(fm, CORE_MAP_MIN), k = e.q / (2 * Math.PI);
+    const el = { t: e.type === "vortex" ? 1 : e.type === "dipole" ? 2 : 0, p: E[3], h: Math.max(E[0], 0.5), a2: aW * aW, k, c: 1, s: 0 };
+    if (el.t === 2) { const bW = (e.beta || 0) + Math.atan2(fi, fr); el.k = k * fm; el.c = Math.cos(bW); el.s = Math.sin(bW); }
+    EL.push(el);
+  });
+  const nEl = EL.length;
   const ed = P.eddy || {}, bu = P.bubble || {}, ck = P.checker || { mode: "off", size: 80, amp: 0 };
   // eddy: psi_e = A [G(x−xe, eta−ze) − G(x−xe, eta+ze)], G = exp(−(X²+Y²)/(2R²)), centre in (x, eta) coordinates;
   // the image term makes psi_e = 0 on the ground. A = V R e^{1/2}: peak swirl V at r = R (V > 0: counter-clockwise)
@@ -110,6 +165,25 @@ function makeTruth(P, nodes) {
       Px += ckA * kk * cx * se; Pe += ckA * kk * sx * ce;
     }
     o[1] = Pe * hz; o[2] = -(Px + Pe * hx);
+    if (nEl) {
+      const ph = E[3];
+      let Uw = 0, Vw = 0;
+      for (let i = 0; i < nEl; i++) {
+        const el = EL[i], dp = ph - el.p;
+        if (el.t === 3) { Uw += el.k * dp; Vw -= el.k * eta; continue; }
+        const d1 = eta - el.h, d2 = -eta - el.h, r1 = dp * dp + d1 * d1, r2 = dp * dp + d2 * d2;
+        const g1 = coreG(r1, el.a2), g2 = coreG(r2, el.a2);
+        if (el.t === 0) { Uw += el.k * dp * (g1 + g2); Vw += el.k * (d1 * g1 - d2 * g2); }
+        else if (el.t === 1) { Uw -= el.k * (d1 * g1 + d2 * g2); Vw += el.k * dp * (g1 - g2); }
+        else {
+          const m1 = d1 * el.c - dp * el.s, m2 = d2 * el.c - dp * el.s;
+          const q1 = 2 * m1 * coreGp(r1, el.a2), q2 = 2 * m2 * coreGp(r2, el.a2);
+          Uw += el.k * (el.c * (g1 + g2) + d1 * q1 + d2 * q2);
+          Vw += el.k * (el.s * (g1 - g2) - dp * (q1 - q2));
+        }
+      }
+      o[1] += Uw * hz + Vw * hx; o[2] += Vw * hz - Uw * hx;
+    }
     let c = C0 + cG + cZ * z;
     if (bOn) { const X = x - bu.x, Z = z - bu.z; c += bu.dC * Math.exp(-(X * X + Z * Z) * bI); }
     if (ckC) c += ckC * Math.sin(kk * x) * Math.sin(kk * z);
@@ -134,7 +208,7 @@ function makeTruth(P, nodes) {
     o[1] += gA * (fr * gc - fi * gs);
     o[2] -= gA * (fr * gs + fi * gc);
   }
-  const T = { P, tr, ground: (x) => groundZ(tr, x), ghostScale: 0 };
+  const T = { P, tr, ground: (x) => groundZ(tr, x), ghostScale: 0, nElems: nEl };
   T.base = base;
   T.at = base;
   if (P.ghost && P.ghost.on && nodes && nodes.length) {
@@ -867,6 +941,31 @@ function receiverOffsets(atA, atB, src, others, ground) {
 /* =========================================================================
    11) Geometry helpers
    ========================================================================= */
+// Streamline through (x0, z0): midpoint rule in arc length, in the direction dir (+1 with the wind, −1 against it).
+// Stops at the frame, at the ground, in still air, after maxLen metres, or when it comes back to its start (closed
+// streamline). Returns [x0, z0, x1, z1, ...].
+function streamline(at, x0, z0, opts) {
+  opts = opts || {};
+  const h = opts.step || 3, dir = opts.dir || 1, ground = opts.ground || null, maxN = Math.ceil((opts.maxLen || 1000) / h);
+  const F = [0, 0, 0], out = [x0, z0];
+  let x = x0, z = z0;
+  for (let n = 0; n < maxN; n++) {
+    at(x, z, F);
+    let sp = Math.hypot(F[1], F[2]);
+    if (!(sp > 1e-3)) break;
+    const xm = x + 0.5 * h * dir * F[1] / sp, zm = z + 0.5 * h * dir * F[2] / sp;
+    at(xm, zm, F);
+    sp = Math.hypot(F[1], F[2]);
+    if (!(sp > 1e-3)) break;
+    x += h * dir * F[1] / sp; z += h * dir * F[2] / sp;
+    if (!isFinite(x) || !isFinite(z)) break;
+    out.push(x, z);
+    if (x < 0 || x > LX || z > LZ || z < (ground ? ground(x) : 0) - 0.5) break;
+    if (n > 8 && Math.hypot(x - x0, z - z0) < 0.75 * h) { out.push(x0, z0); break; }
+  }
+  return out;
+}
+
 function convexHull(pts) {                 // monotone chain; returns the hull polygon (counter-clockwise)
   const P = pts.map(p => [p.x, p.z]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   if (P.length < 3) return P;
@@ -890,6 +989,6 @@ MF.playModel = {
   LX, LZ, C0, MAST, makeTerrain, etaInto, groundZ, makeTruth, placeNodes, lineBlocked, shoot, linearChord, synthesize,
   makeBasis, bsp, makeEval, evalModel, chordRows, pointRow, buildRows, priorMats, cholesky, forwardSub, backSub,
   lowerInverse, makeModel, factor, solve, stdAt, looScore, predict, chordUp2, convexHull, inPoly, sigDS, gauss,
-  makeRayRHS, modelAt, modelRHS, rayFan, frontOffset, receiverOffsets
+  makeRayRHS, modelAt, modelRHS, rayFan, frontOffset, receiverOffsets, streamline
 };
 })();

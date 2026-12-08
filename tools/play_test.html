@@ -4,6 +4,7 @@
 <!-- Numerical tests of js/play_model.js against exact solutions. Run: py tools/play_test.py (headless Edge/Chrome);
      or open this page in a browser and read the report below. -->
 <script src="../js/play_model.js"></script>
+<script src="play_ref.js"></script>
 <script>
 (function () {
 "use strict";
@@ -297,7 +298,7 @@ try {
     const mk = (H, L, prof) => P.makeTruth({ terrain: "step", stepH: H, stepL: L, U0: 6, profile: prof || "uniform", alpha: 0.2, cGround: 0, cGrad: 0 }, []);
     let eG = 0, eFlat = 0, mono = 0, eD = 0, tan = 0, div = 0, curl = 0;
     const o = [0, 0, 0], a = [0, 0, 0], b = [0, 0, 0], h = 1e-4, info = [];
-    [[40, 120], [20, 200], [70, 90]].forEach(([H, L]) => {
+    [[40, 120], [20, 200], [70, 90], [80, 80], [10, 240]].forEach(([H, L]) => {
       const T = mk(H, L), tr = T.tr;
       let prev = -1;
       for (let x = 0; x <= 400; x += 2.5) {
@@ -339,6 +340,166 @@ try {
     T.at(5, 190, o); const up = Math.hypot(o[1] - 6, o[2]);
     P.etaInto(T.tr, 2, 60, a); P.etaInto(T.tr, 398, 100, b);
     check("step: wind far upstream and aloft ≈ U0 (m/s)", up, 0.5, `|U − U0| = ${up.toFixed(3)} m/s at (5, 190); eta(2, 60) = ${a[0].toFixed(2)} (z = 60), eta(398, 100) = ${b[0].toFixed(2)} (z − H = 60)`);
+    // the lower plateau is the streamline eta = 0 itself: exactly, not only to the accuracy of the root finder
+    let ePl = 0;
+    for (let x = 0; x < T.tr.x1 - 0.5; x += 0.5) { P.etaInto(T.tr, x, 0, o); ePl = Math.max(ePl, Math.abs(o[0])); }
+    check("step: eta(x, 0) = 0 on the lower plateau (m)", ePl, 1e-12);
+    // far downstream the sheet acts like one point source of the same total strength: half-body of height H,
+    // z_g = H (1 − theta/pi) with theta the angle seen from the source, so z_g → H / (1 + H / (pi (x − xm)))
+    {
+      const xf = 5000, xm = (T.tr.x1 + T.tr.x2) / 2, zf = T.ground(xf), zA = 40 / (1 + 40 / (Math.PI * (xf - xm)));
+      check("step: ground far downstream vs the half-body of a point source (m)", zf - zA, 1e-3, `z(${xf}) = ${zf.toFixed(4)} m, point source ${zA.toFixed(4)} m, upper level 40 m`);
+    }
+    // wind against a direct sum over the source sheet (4000 point sources of strength 2 s U0 dx on z = 0, x1 … x2)
+    {
+      const N = 4000, dx = (T.tr.x2 - T.tr.x1) / N, q = 2 * T.tr.s * 6 * dx / (2 * Math.PI);
+      let eS = 0;
+      [[60, 30], [120, 25], [170, 60], [260, 80], [380, 150]].forEach(([x, z]) => {
+        let u = 6, w = 0;
+        for (let k = 0; k < N; k++) { const X = x - (T.tr.x1 + (k + 0.5) * dx), r2 = X * X + z * z; u += q * X / r2; w += q * z / r2; }
+        T.at(x, z, o);
+        eS = Math.max(eS, Math.abs(o[1] - u), Math.abs(o[2] - w));
+      });
+      check("step: wind vs a direct sum over the source sheet (m/s)", eS, 1e-7);
+    }
+    // below z = 0 the map continues through the lower plateau (no jump of eta), and −0 counts as the ground
+    {
+      let eJ = 0;
+      [20, 60, 100, 109].forEach(x => { P.etaInto(T.tr, x, 1e-6, a); P.etaInto(T.tr, x, -1e-6, b); eJ = Math.max(eJ, Math.abs(a[0] - b[0]), Math.abs(a[3] - b[3])); });
+      P.etaInto(T.tr, 50, 0, a); P.etaInto(T.tr, 50, -0, b);
+      eJ = Math.max(eJ, Math.abs(a[0] - b[0]) * 1e6, Math.abs(a[1] - b[1]) * 1e6);
+      check("step: eta and phi continuous across z = 0 under the lower plateau", eJ, 1e-5);
+    }
+  }
+  // ---- 14) building blocks of the flow builder: sources, vortices, dipoles, stagnation flow, each with its mirror image
+  {
+    const base = (terrain, elems, core, more) => Object.assign({ terrain, h0: 40, a: 80, stepH: 40, stepL: 120, U0: 0, profile: "uniform", alpha: 0.2, elems, core }, more || {});
+    const o = [0, 0, 0], TP = 2 * Math.PI;
+    const SRC = { type: "source", x: 150, z: 60, q: 300 }, VOR = { type: "vortex", x: 240, z: 90, q: 300 }, DIP = { type: "dipole", x: 200, z: 70, q: 2500, beta: 0.6 }, STG = { type: "stag", x: 260, q: 0.01 };
+    // (a) against the independent reference (tools/play_ref.js: complex arithmetic in Python, not this code)
+    {
+      let e = 0, n = 0, big = 0;
+      (window.PLAY_REF || []).forEach(r => {
+        const T = P.makeTruth(base(r.terrain, r.elems, r.core), []);
+        r.points.forEach(([x, z, u, w]) => { T.at(x, z, o); e = Math.max(e, Math.abs(o[1] - u), Math.abs(o[2] - w)); big = Math.max(big, Math.abs(u), Math.abs(w)); n++; });
+      });
+      check("blocks: wind vs the independent reference, 3 terrains, with and without core (m/s)", n ? e : NaN, 1e-9, `${n} points in ${(window.PLAY_REF || []).length} configurations, largest component ${big.toFixed(2)} m/s`);
+    }
+    // (b) flat ground, no core: the formulas of the table of singularities, written out, plus the mirror image.
+    //     d = (x − x0, z − z0), r² = |d|²; mirror at (x0, −z0)
+    {
+      const tab = (e, x, z) => {
+        const k = e.q / TP, X = x - e.x;
+        if (e.type === "stag") return [e.q * X, -e.q * z];                                 // F = (a/2) Z²: u = a x, w = −a z
+        const Z1 = z - e.z, Z2 = z + e.z, r1 = X * X + Z1 * Z1, r2 = X * X + Z2 * Z2;
+        if (e.type === "source") return [k * (X / r1 + X / r2), k * (Z1 / r1 + Z2 / r2)];   // F = (Q/2pi) ln Z: radial Q/(2 pi r)
+        if (e.type === "vortex") return [-k * (Z1 / r1 - Z2 / r2), k * (X / r1 - X / r2)];  // F = −i (Gamma/2pi) ln Z: v_phi = Gamma/(2 pi r), mirror turns the other way
+        // dipole F = −(mu/2pi) e^{i beta}/Z: u − i w = (mu/2pi) e^{i beta}/Z²; mirror: complex conjugate, taken at the mirrored point
+        const cb = Math.cos(e.beta), sb = Math.sin(e.beta);
+        const one = (zz) => { const r4 = (X * X + zz * zz) ** 2, re = (X * X - zz * zz) / r4, im = -2 * X * zz / r4; return [k * (cb * re - sb * im), -k * (cb * im + sb * re)]; };
+        const d1 = one(Z1), d2 = one(-z - e.z);
+        return [d1[0] + d2[0], d1[1] - d2[1]];
+      };
+      let e = 0;
+      const pts = [[30, 5], [120, 40], [150, 75], [200, 120], [235, 85], [260, 30], [330, 150], [390, 60], [60, 0], [300, 0]];
+      [SRC, VOR, DIP, STG, { type: "dipole", x: 120, z: 50, q: 3000, beta: 0 }, { type: "dipole", x: 120, z: 50, q: 3000, beta: Math.PI / 2 }].forEach(el => {
+        const T = P.makeTruth(base("flat", [el], 1e-9), []);
+        pts.forEach(([x, z]) => { T.at(x, z, o); const t = tab(el, x, z); e = Math.max(e, Math.abs(o[1] - t[0]), Math.abs(o[2] - t[1])); });
+      });
+      check("blocks: flat ground without core = the table's formulas plus mirror image (m/s)", e, 1e-10);
+      // the x-axis dipole of the table alone, far from the ground: v_x = (mu/2pi)(x² − y²)/r⁴, v_y = (mu/2pi) 2 x y/r⁴
+      const T = P.makeTruth(base("flat", [{ type: "dipole", x: 200, z: 1e6, q: 3000, beta: 0 }], 1e-9), []);
+      let e2 = 0;
+      [[20, 10], [-15, 25], [-30, -12], [8, -40]].forEach(([X, Y]) => { T.at(200 + X, 1e6 + Y, o); const r4 = (X * X + Y * Y) ** 2, k = 3000 / TP; e2 = Math.max(e2, Math.abs(o[1] - k * (X * X - Y * Y) / r4), Math.abs(o[2] - k * 2 * X * Y / r4)); });
+      check("blocks: dipole along x as in the table (m/s)", e2, 1e-9);
+    }
+    // (c) on every terrain, core 15 m: no flow through the ground; vortex, dipole and stagnation flow divergence-free
+    //     everywhere (also inside the cores); flux out of a source and circulation of a vortex
+    {
+      let tan = 0, div = 0, fin = 0, vmax = 0;
+      const cases = [["flat", {}], ["hill", {}], ["hill", { h0: 60 }], ["step", {}], ["step", { stepH: 80, stepL: 80 }], ["step", { stepH: 10, stepL: 240 }]];
+      cases.forEach(([terr, more]) => {
+        [[SRC], [VOR], [DIP], [STG], [SRC, VOR, DIP, STG]].forEach((els, kSet) => {
+          // put the blocks 25 m above the local ground so that every case is a legal builder state
+          const T0 = P.makeTruth(base(terr, [], 15, more), []);
+          const el = els.map(e => e.type === "stag" ? e : Object.assign({}, e, { z: T0.ground(e.x) + 25 }));
+          const T = P.makeTruth(base(terr, el, 15, more), []);
+          for (let x = 2; x <= 398; x += 4.5) {
+            const zg = T.ground(x);
+            if (zg > 0.5 || zg === 0) {
+              const sl = (T.ground(x + 1e-3) - T.ground(x - 1e-3)) / 2e-3;
+              T.at(x, zg, o);
+              if (!isFinite(o[1]) || !isFinite(o[2])) fin++;
+              tan = Math.max(tan, Math.abs(o[2] - sl * o[1]) / Math.hypot(1, sl));
+              vmax = Math.max(vmax, Math.hypot(o[1], o[2]));
+            }
+          }
+          if (kSet === 0 || kSet === 4) return;                 // sets with a source are not divergence-free
+          const f = (xx, zz) => { T.at(xx, zz, o); return [o[1], o[2]]; }, d = 1e-3;
+          const pts = [];
+          for (let x = 20; x <= 380; x += 30) for (const dz of [3, 12, 30, 70]) pts.push([x, T.ground(x) + dz]);
+          el.forEach(e => { if (e.type !== "stag") for (let k = 0; k < 6; k++) pts.push([e.x + 9 * Math.cos(k), e.z + 9 * Math.sin(k)]); });   // inside the cores
+          pts.forEach(([x, z]) => { div = Math.max(div, Math.abs((f(x + d, z)[0] - f(x - d, z)[0]) / (2 * d) + (f(x, z + d)[1] - f(x, z - d)[1]) / (2 * d))); });
+        });
+      });
+      check("blocks: no flow through the ground, 6 terrains x 5 sets (m/s)", tan, 1e-5, `largest speed along the ground ${vmax.toFixed(2)} m/s`);
+      check("blocks: all values finite on the ground", fin, 0);
+      check("blocks: div U = 0 for vortex, dipole, stagnation flow, also inside the cores (1/s)", div, 1e-6);
+      // flux through and circulation around a circle of radius r about the block (counter-clockwise, 720 points)
+      const ring = (T, xc, zc, r) => {
+        let flux = 0, circ = 0; const n = 720;
+        for (let k = 0; k < n; k++) { const th = TP * k / n, c = Math.cos(th), sn = Math.sin(th); T.at(xc + r * c, zc + r * sn, o); flux += (o[1] * c + o[2] * sn); circ += (-o[1] * sn + o[2] * c); }
+        return [flux * TP * r / n, circ * TP * r / n];
+      };
+      let eQ = 0, eG = 0, eQc = 0, eGc = 0;
+      ["flat", "hill", "step"].forEach(terr => {
+        let T = P.makeTruth(base(terr, [SRC, VOR], 1e-9), []);
+        let r1 = ring(T, SRC.x, SRC.z, 20), r2 = ring(T, VOR.x, VOR.z, 20);
+        eQ = Math.max(eQ, Math.abs(r1[0] - 300), Math.abs(r1[1]));               // source: flux Q, no circulation
+        eG = Math.max(eG, Math.abs(r2[1] - 300), Math.abs(r2[0]));               // vortex: circulation Gamma (counter-clockwise), no flux
+      });
+      check("blocks: flux out of a source = Q on a circle around it, no core (m²/s)", eQ, 1e-8);
+      check("blocks: circulation of a vortex = Gamma, counter-clockwise, no core (m²/s)", eG, 1e-8);
+      // with the core, on flat ground: the share inside radius r is 1 − exp(−r²/a²)
+      const Tc = P.makeTruth(base("flat", [SRC, VOR], 15), []);
+      [10, 15, 20, 30, 45].forEach(r => {
+        const share = 1 - Math.exp(-r * r / 225);
+        eQc = Math.max(eQc, Math.abs(ring(Tc, SRC.x, SRC.z, r)[0] - 300 * share));
+        eGc = Math.max(eGc, Math.abs(ring(Tc, VOR.x, VOR.z, r)[1] - 300 * share));
+      });
+      check("blocks: core of 15 m: flux inside radius r is Q (1 − exp(−r²/a²)) (m²/s)", eQc, 1e-6);
+      check("blocks: core of 15 m: circulation inside radius r is Gamma (1 − exp(−r²/a²)) (m²/s)", eGc, 1e-6);
+    }
+    // (d) the wind a block adds stays bounded at the foot of the step, where the terrain flow stagnates (F_t' → 0)
+    {
+      const worst = (terr, more, type, q) => {
+        const T0 = P.makeTruth(base(terr, [], 15, more), []);
+        let m = 0, at = 0;
+        const xa = terr === "step" ? T0.tr.x1 - 30 : 150, xb = terr === "step" ? T0.tr.x1 + 50 : 152;
+        for (let x = xa; x <= xb; x += 2) {
+          const z = T0.ground(x) + 5, T = P.makeTruth(base(terr, [{ type, x, z, q, beta: 0 }], 15, more), []);
+          for (let xx = x - 40; xx <= x + 40; xx += 1) { const g = T0.ground(xx); for (let zz = g + 0.25; zz <= z + 40; zz += 1) { T.at(xx, zz, o); const v = Math.hypot(o[1], o[2]); if (v > m) { m = v; at = x; } } }
+        }
+        return [m, at];
+      };
+      const info = [];
+      let ratio = 0;
+      [["source", 1000], ["dipole", 8000]].forEach(([type, q]) => {
+        const f = worst("flat", {}, type, q)[0];
+        [[40, 120], [80, 80], [80, 240]].forEach(([H, L]) => {
+          const w = worst("step", { stepH: H, stepL: L }, type, q);
+          ratio = Math.max(ratio, w[0] / f);
+          info.push(`${type} H ${H} L ${L}: ${w[0].toFixed(1)} m/s at x = ${w[1]} (flat ${f.toFixed(1)})`);
+        });
+      });
+      check("blocks: largest added wind near the foot of the step / on flat ground − 1", ratio - 1, 0.45, info.join("; "));
+      // exactly on the stagnation point of the step flow the map has F_t' = 0: still finite
+      const T0 = P.makeTruth(base("step", [], 15, { stepH: 80, stepL: 80 }), []);
+      const T = P.makeTruth(base("step", [{ type: "source", x: T0.tr.xs, z: 0, q: 1000 }, { type: "dipole", x: T0.tr.xs, z: 0, q: 8000, beta: 0 }], 15, { stepH: 80, stepL: 80 }), []);
+      let m = 0;
+      for (let xx = T0.tr.xs - 30; xx <= T0.tr.xs + 30; xx += 0.5) for (let zz = T0.ground(xx) + 0.1; zz < 30; zz += 0.5) { T.at(xx, zz, o); m = Math.max(m, Math.hypot(o[1], o[2])); }
+      check("blocks: source and dipole exactly on the stagnation point of the step stay bounded (m/s)", m, 40, `largest speed ${m.toFixed(1)} m/s`);
+    }
   }
   // ---- 11) timing of one full update with 8 nodes (rays, 25 m basis)
   {

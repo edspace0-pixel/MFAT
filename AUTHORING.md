@@ -252,7 +252,7 @@ Three files, kept apart so that each can change alone:
 
 | File | What it holds |
 |---|---|
-| `content/playground.js` | the text: `MFAT.addPage("play", String.raw…)` with `<section data-part="lead|how|limits">` and one `<section data-exp="eN" data-title="…" data-short="…">` per guided experiment. Same rules as every content file (maths, links, no backticks); `check.py` renders it. |
+| `content/playground.js` | the text: `MFAT.addPage("play", String.raw…)` with `<section data-part="lead|how|limits">`, one `<section data-exp="build" …>` for the flow builder and one `<section data-exp="eN" data-title="…" data-short="…">` per guided experiment. Same rules as every content file (maths, links, no backticks); `check.py` renders it. |
 | `js/play_ui.js` | the page: experiment scenes (`EXPS`, same ids as the text), node layouts (`LAYOUTS`), the control spec (`CTRL`), drawing, interaction. |
 | `js/play_model.js` | the numerics only (no DOM): true fields, exact rays, linear kernels, B-spline inversion, posterior std, leave-pair-out. |
 
@@ -267,3 +267,22 @@ Three files, kept apart so that each can change alone:
 - Step pages link to experiments through `MFAT.manifest.play` (`"6.2": "e3"` adds a "Try it" chip to step 6.2).
 - Numerics changes: run `py tools/play_test.py` (exact solutions, see the "How the numerics are checked" block);
   `py tools/check.py --all` also runs every experiment in every view off-screen.
+- **The flow builder** is the experiment id `build` (`S.mode = "build"` in its scene). Its sidebar and chip badge is
+  "✦" (`no` in `parseText()`); guided experiments show their number. Its building blocks are
+  `S.truth.elems = [{type: "source"|"vortex"|"dipole"|"stag", x, z, q, beta}]` with one core radius `S.truth.core`;
+  the palette (`TOOLS`), the per-type slider ranges (`ELEM`), the presets (`PRESETS`) and the missions (`MISSIONS`)
+  are tables at the top of `js/play_ui.js`. A mission must be reached by hand before it is written down; note the
+  layout in `WORKFLOW.md`.
+- **Pair counts quoted in a text are guarded.** `QUOTED` in `selfTest()` (`js/play_ui.js`) holds the pair counts that
+  the builder text and experiment 8 state. If you change a layout, the model or such a sentence, update both; the
+  self-test in `check.py --all` fails otherwise.
+- **Measuring and looking without a visible browser:** `tools/shot.py`. In Git Bash set `export MSYS_NO_PATHCONV=1`
+  first, or routes starting with `#/` are rewritten.
+  `py tools/shot.py out.png "#/play/build" --w 1920 --h 1000 --theme dark` takes a picture;
+  `py tools/shot.py - "#/play/build" --run-file probe.js` runs the script (an async function body; `MFAT`, `document`
+  are the page's) and prints what it returns. In a script: `const p = MFAT.playground.current();
+  p.loadExp("build", true); p.addElem("vccw", 200, 90); p.addNodeAt("drone", 166, 35); const r = p.flush(null, 4);`
+  gives `r.eU`, `r.vU`, `r.chi2`, `r.pairs`; `p.missions()` and `p.notes()` return the mission states and the
+  lecture lines of the blocks. After changing `p.state()` directly, call `p.sync()`.
+- **Long edits on Windows:** a shell command longer than a few thousand characters is refused. Write the patch as a
+  Python file and run it with `py`, instead of a long heredoc.

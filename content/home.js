@@ -6,9 +6,10 @@ MFAT.home = {
     speed <i>relative to the air</i>, and the air moves with the wind — so the arrival times and arrival directions
     of all pulses, taken together, reveal the window-averaged 3D wind field and the sound speed between the nodes.
     This site explains every step of the scheme, from the wave equation to the reconstructed field.`,
-  playnote: `A vertical slice through the scheme, live: pick an experiment, drag the masts (▲) and drones (⊗), and compare
-    the true wind with what the measurements recover.`,
-  playexp: "e8",
+  playnote: `A vertical slice through the scheme, live. Field 1 is the true wind: a boundary-layer wind from the left, to which
+    you add sources, sinks, vortices and dipoles with a click. Field 2 is what microphones (▲) and drones (⊗) recover of it
+    from sound alone.`,
+  playexp: "build",
   mapnote: "Top row: what happens, in order. Bottom row: the theory each step relies on. Click any box to open it.",
   futurenote: "Not part of the current scheme — ideas worth building next.",
 
@@ -63,8 +64,8 @@ MFAT.home = {
       desc: `Place nodes on a 2D terrain cross-section, pick a wind field (uniform, shear layer, eddy, flow over a hill),
         generate synthetic arrival times, directions and local slowness with exact rays (Part 2) plus noise, run the linear
         inversion of Part 7, and compare reconstruction, error map, posterior std and a checkerboard resolution test.
-        Eight guided experiments, among them the pulse fronts and a plateau–slope–plateau terrain; a compact version
-        sits at the top of this page.`,
+        A builder for wind fields made of potential-flow elements (it sits at the top of this page) and eight guided
+        experiments, among them the pulse fronts and a plateau–slope–plateau terrain.`,
       why: "Turns Parts 4–7 into something you can play with, and doubles as the first prototype of the processing code." },
     { title: "Node-geometry planner", status: "idea",
       desc: `For a proposed drone layout: chord coverage, the conditioning of every node's local system (31)/(51)

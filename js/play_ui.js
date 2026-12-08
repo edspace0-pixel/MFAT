@@ -65,19 +65,22 @@ const LAYOUTS = {
   hill: { label: "Hill: 3 masts + 3 drones", nodes: [["mic", 40], ["mic", 200], ["mic", 360], ["drone", 110, 115], ["drone", 290, 115], ["drone", 200, 175]] },
   wide: { label: "Wide: 3 masts + 2 drones", nodes: [["mic", 15], ["mic", 200], ["mic", 385], ["drone", 15, 185], ["drone", 385, 185]] },
   low: { label: "Low: 4 masts + 3 drones", nodes: [["mic", 20], ["mic", 140], ["mic", 260], ["mic", 380], ["drone", 80, 45], ["drone", 200, 75], ["drone", 320, 45]] },
-  step: { label: "Plateau step: 5 masts + 3 drones", nodes: [["mic", 25], ["mic", 100], ["mic", 170], ["mic", 250], ["mic", 375], ["drone", 60, 110], ["drone", 200, 150], ["drone", 340, 150]] },
+  step: { label: "Plateau step: 5 masts + 3 drones", nodes: [["mic", 25], ["mic", 95], ["mic", 165], ["mic", 280], ["mic", 375], ["drone", 60, 110], ["drone", 200, 150], ["drone", 340, 150]] },
+  build: { label: "Builder: 3 masts + 4 drones", nodes: [["mic", 60], ["mic", 200], ["mic", 340], ["drone", 25, 90], ["drone", 130, 170], ["drone", 270, 170], ["drone", 375, 90]] },
   ground: { label: "Ground only: 5 masts", nodes: [["mic", 20], ["mic", 110], ["mic", 200], ["mic", 290], ["mic", 380]] },
   row: { label: "Drones in a row: 5", nodes: [["drone", 30, 140], ["drone", 115, 140], ["drone", 200, 140], ["drone", 285, 140], ["drone", 370, 140]] }
 };
 const BASE = () => ({
+  mode: "guided",                                          // "build": the flow builder (stacked fields, palettes)
   truth: { terrain: "flat", h0: 40, a: 80, U0: 4, profile: "uniform", alpha: 0.2,
+    elems: [], core: 15,                                   // building blocks {type, x, z, q, beta} and their core radius (m)
     stepBase: 500, stepH: 40, stepL: 120, stepX: 170,      // plateau step: lower level (m a.s.l., labels only), height, slope
     eddy: { on: false, x: 200, z: 100, R: 35, V: 3 }, bubble: { on: false, x: 270, z: 70, R: 40, dC: 1.5 },
     cGround: 0.5, cGrad: -0.006, checker: { mode: "off", size: 80, amp: 2 }, ghost: { on: false, amp: 1.5, beta: 0.6 } },
   layout: "basic",
   data: { model: "ray", DS: true, dir: true, loc: true, noise: true, sD: 0.1, sTh: 1, sLoc: 0.15, seed: 1 },
   inv: { spacing: 25, lg: 0, corrS: true, ground: false },
-  view: { color: "speed", arrows: "dev", right: "rec", rays: true, fronts: "off", mag: "30", spheres: true, ft: 0.6 }
+  view: { color: "speed", arrows: "dev", right: "rec", rays: true, lines: false, fronts: "off", mag: "30", spheres: true, ft: 0.6 }
 });
 const EXPS = {
   e1: (s) => { s.truth.U0 = 6; s.data.dir = false; s.data.loc = false; s.inv.spacing = 50; s.inv.lg = 3; s.view.color = "c"; s.view.arrows = "total"; },
@@ -90,9 +93,75 @@ const EXPS = {
   e6: (s) => { s.truth.eddy.on = true; s.layout = "ring"; s.view.color = "vort"; },
   e7: (s) => { s.truth.terrain = "hill"; s.truth.U0 = 6; s.layout = "wide"; s.data.model = "linear"; s.data.noise = false;
     Object.assign(s.view, { arrows: "off", fronts: "all", ft: 0.6, mag: "30", spheres: true }); },
-  e8: (s) => { s.truth.terrain = "step"; s.truth.U0 = 6; s.layout = "step"; }
+  e8: (s) => { s.truth.terrain = "step"; s.truth.U0 = 6; s.layout = "step"; },
+  build: (s) => { s.mode = "build"; s.truth.U0 = 8; s.truth.profile = "shear"; s.truth.alpha = 0.2; s.layout = "build";
+    s.view.arrows = "off"; s.view.lines = true; }
 };
-const DEFAULT_EXP = "e2";
+/* The flow builder (mode "build"). A palette button arms a tool; the next click in the field places it.
+   Building blocks are the entries of the table of potential-flow singularities (model: makeTruth in play_model.js). */
+const TOOLS = {
+  source: { type: "source", q: 400, label: "Source", what: "source", tip: "Source (Quelle), F = (Q/2π) ln(Z − Z₀) with Q > 0: air streams out of the point, speed Q/(2πr)." },
+  sink: { type: "source", q: -400, label: "Sink", what: "sink", tip: "Sink (Senke), F = (Q/2π) ln(Z − Z₀) with Q < 0: air streams into the point." },
+  vccw: { type: "vortex", q: 400, label: "Vortex ↺", what: "vortex", tip: "Potential vortex (Potentialwirbel), F = −i (Γ/2π) ln(Z − Z₀) with Γ > 0: counter-clockwise, speed Γ/(2πr)." },
+  vcw: { type: "vortex", q: -400, label: "Vortex ↻", what: "vortex", tip: "Potential vortex (Potentialwirbel), F = −i (Γ/2π) ln(Z − Z₀) with Γ < 0: clockwise." },
+  dipole: { type: "dipole", q: 3000, beta: 0, label: "Dipole", what: "dipole", tip: "Dipole (Dipol), F = −(μ/2π) e^{iβ}/(Z − Z₀): a jet along its axis with a return flow on both sides. Turned against the wind it pushes the wind aside like a cylinder." },
+  stag: { type: "stag", q: 0.01, label: "Stagnation flow", what: "stagnation flow", tip: "Stagnation-point flow (Staupunktströmung), F = (a/2)(Z − x₀)², centred on the ground: for a > 0 the air sinks and spreads sideways, for a < 0 it flows together and rises." },
+  mic: { node: "mic", label: "Microphone", what: "microphone", tip: "Microphone on a 2 m mast. It stands on the ground below the point you click." },
+  drone: { node: "drone", label: "Drone", what: "drone", tip: "Drone. It hovers where you click, at least 8 m above the ground." }
+};
+const ELEM = {
+  source: { sym: "Q", unit: "m²/s", max: 1000, step: 20, d: 0, name: (q) => (q < 0 ? "Sink" : "Source"), slider: "Strength Q of the source (negative: sink)" },
+  vortex: { sym: "Γ", unit: "m²/s", max: 1000, step: 20, d: 0, name: (q) => (q < 0 ? "Vortex ↻" : "Vortex ↺"), slider: "Circulation Γ of the vortex (positive: counter-clockwise)" },
+  dipole: { sym: "μ", unit: "m³/s", max: 8000, step: 100, d: 0, name: () => "Dipole", slider: "Moment μ of the dipole" },
+  stag: { sym: "a", unit: "1/s", max: 0.03, step: 0.001, d: 3, name: (q) => (q < 0 ? "Stagnation flow ↑" : "Stagnation flow ↓"), slider: "Strain rate a of the stagnation flow (positive: air sinks and spreads)" }
+};
+const svgIcon = (body) => `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">${body}</svg>`;
+const ICON = {
+  source: svgIcon('<circle cx="8" cy="8" r="6"/><path d="M8 4.8v6.4M4.8 8h6.4"/>'),
+  sink: svgIcon('<circle cx="8" cy="8" r="6"/><path d="M4.8 8h6.4"/>'),
+  vccw: svgIcon('<path d="M12.33 10.5A5 5 0 1 0 8 13"/><path d="M6 11.2L8.4 13L6 14.8"/>'),
+  vcw: svgIcon('<g transform="matrix(-1 0 0 1 16 0)"><path d="M12.33 10.5A5 5 0 1 0 8 13"/><path d="M6 11.2L8.4 13L6 14.8"/></g>'),
+  dipole: svgIcon('<circle cx="8" cy="8" r="6"/><path d="M4.5 8h7M9.3 5.8L11.5 8L9.3 10.2"/>'),
+  stag: svgIcon('<path d="M8 2v6.5M5.8 6.3L8 8.5L10.2 6.3M2 13.5c3.6 0 6-1.6 6-5M14 13.5c-3.6 0-6-1.6-6-5"/>'),
+  mic: svgIcon('<path d="M8 2.6L13.4 12.6H2.6Z"/>'),
+  drone: svgIcon('<circle cx="8" cy="8" r="5.6"/><path d="M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8"/>')
+};
+// terrain presets of the builder: only the ground changes, so the same nodes and building blocks can be compared on each
+const PRESETS = { flat: { label: "Flat", terrain: "flat" }, step: { label: "Plateau step", terrain: "step" }, hill: { label: "Hill", terrain: "hill" } };
+const MAX_ELEMS = 8, MAX_NODES = 10, ELEM_H = 5;           // builder limits; a building block stays ELEM_H metres above the ground
+// Missions of the builder: goals that the page checks by itself after every update. c = { sc: score in % (−1 if there
+// is none), blocks: the building blocks with a strength, terrain, cyl: a dipole against the wind closes a body }.
+// Every goal was reached by hand before it was written down (see the change log in WORKFLOW.md for the layouts).
+const MISSIONS = [
+  { id: "bl", name: "Boundary layer", text: "reach 90 % on flat ground with no building block",
+    hint: "The wind changes fastest close to the ground, where only the three masts listen. Add drones at low height.",
+    ok: c => c.terrain === "flat" && !c.blocks.length && c.sc >= 90 },
+  { id: "vortex", name: "Catch a vortex", text: "reach 70 % with a vortex of at least 400 m²/s in the field",
+    hint: "Put nodes around the vortex so that sound passes it on every side. A larger core radius also helps: broad structures are easier than compact ones.",
+    ok: c => c.blocks.some(e => e.type === "vortex" && Math.abs(e.q) >= 400) && c.sc >= 70 },
+  { id: "step", name: "Plateau step", text: "reach 90 % on the plateau step with no building block",
+    hint: "The crest hides the masts from each other. A drone above the slope sees both plateaus.",
+    ok: c => c.terrain === "step" && !c.blocks.length && c.sc >= 90 },
+  { id: "cyl", name: "Cylinder", text: "close a body with a dipole against the wind",
+    hint: "Profile Uniform, wind 4 m/s, core radius 8 m. Then a dipole of 8000 m³/s with its axis at 180°: the body has the radius √(μ/(2πU)).",
+    ok: c => c.cyl },
+];
+const missionDone = {};                                     // reached in this visit (shared by the home page and the full page)
+const DEFAULT_EXP = "build";
+// the builder's own wind and terrain controls (side column); in guided mode the same state is set in the "Scene" group below
+const SIDE = [
+  { group: "Wind", items: [
+    { t: "range", k: "truth.U0", label: "Wind at 100 m, from the left", min: 0, max: 12, step: 0.5, unit: "m/s" },
+    { t: "seg", k: "truth.profile", label: "Profile", opts: [["shear", "Boundary layer"], ["uniform", "Uniform"]] },
+    { t: "range", k: "truth.alpha", label: "Exponent α of the boundary layer", min: 0.1, max: 0.5, step: 0.05, unit: "", show: "truth.profile=shear" }
+  ] },
+  { group: "Terrain and blocks", items: [
+    { t: "range", k: "truth.h0", label: "Hill height", min: 10, max: 60, step: 1, unit: "m", show: "truth.terrain=hill" },
+    { t: "range", k: "truth.stepH", label: "Step height", min: 10, max: 80, step: 1, unit: "m", show: "truth.terrain=step" },
+    { t: "range", k: "truth.stepL", label: "Slope length", min: 80, max: 240, step: 5, unit: "m", show: "truth.terrain=step" },
+    { t: "range", k: "truth.core", label: "Core radius of the blocks", min: 8, max: 40, step: 1, unit: "m" }
+  ] }
+];
 const QTY = {
   speed: { label: "wind speed |U|", unit: "m/s" }, u: { label: "horizontal wind u", unit: "m/s" },
   w: { label: "vertical wind w", unit: "m/s" }, vort: { label: "vorticity ω (+ = counter-clockwise)", unit: "1/s" },
@@ -104,27 +173,27 @@ const QTY = {
    ========================================================================= */
 const CTRL = [
   { group: "Scene", items: [
-    { t: "seg", k: "truth.terrain", label: "Terrain", opts: [["flat", "Flat"], ["hill", "Hill"], ["step", "Plateau step"]] },
-    { t: "range", k: "truth.h0", label: "Hill height", min: 10, max: 60, step: 1, unit: "m", show: "truth.terrain=hill" },
-    { t: "range", k: "truth.stepBase", label: "Lower plateau, above sea level", min: 0, max: 3000, step: 10, unit: "m", show: "truth.terrain=step" },
-    { t: "range", k: "truth.stepH", label: "Step height", min: 10, max: 80, step: 1, unit: "m", show: "truth.terrain=step" },
-    { t: "range", k: "truth.stepL", label: "Slope length", min: 80, max: 240, step: 5, unit: "m", show: "truth.terrain=step" },
-    { t: "range", k: "truth.U0", label: "Mean wind U₀ (+ = to the right)", min: -10, max: 10, step: 0.5, unit: "m/s" },
-    { t: "seg", k: "truth.profile", label: "Profile", opts: [["uniform", "Uniform"], ["shear", "Shear"]] },
-    { t: "range", k: "truth.alpha", label: "Shear exponent α (1: linear)", min: 0.1, max: 1, step: 0.05, unit: "", show: "truth.profile=shear" },
-    { t: "check", k: "truth.eddy.on", label: "Eddy (drag ⊕)" },
-    { t: "range", k: "truth.eddy.V", label: "Eddy swirl V", min: -6, max: 6, step: 0.5, unit: "m/s", show: "truth.eddy.on" },
-    { t: "range", k: "truth.eddy.R", label: "Eddy radius R", min: 15, max: 80, step: 1, unit: "m", show: "truth.eddy.on" },
+    { t: "seg", k: "truth.terrain", label: "Terrain", opts: [["flat", "Flat"], ["hill", "Hill"], ["step", "Plateau step"]], show: "mode=guided" },
+    { t: "range", k: "truth.h0", label: "Hill height", min: 10, max: 60, step: 1, unit: "m", show: "mode=guided&truth.terrain=hill" },
+    { t: "range", k: "truth.stepBase", label: "Lower plateau, above sea level (labels only)", min: 0, max: 3000, step: 10, unit: "m", show: "mode=guided&truth.terrain=step" },
+    { t: "range", k: "truth.stepH", label: "Step height", min: 10, max: 80, step: 1, unit: "m", show: "mode=guided&truth.terrain=step" },
+    { t: "range", k: "truth.stepL", label: "Slope length", min: 80, max: 240, step: 5, unit: "m", show: "mode=guided&truth.terrain=step" },
+    { t: "range", k: "truth.U0", label: "Wind U₀ (+ = to the right)", min: -10, max: 10, step: 0.5, unit: "m/s", show: "mode=guided" },
+    { t: "seg", k: "truth.profile", label: "Profile", opts: [["uniform", "Uniform"], ["shear", "Boundary layer"]], show: "mode=guided" },
+    { t: "range", k: "truth.alpha", label: "Profile exponent α (1: linear shear)", min: 0.1, max: 1, step: 0.05, unit: "", show: "mode=guided&truth.profile=shear" },
+    { t: "check", k: "truth.eddy.on", label: "Eddy (drag ⊕)", show: "mode=guided" },
+    { t: "range", k: "truth.eddy.V", label: "Eddy swirl V", min: -6, max: 6, step: 0.5, unit: "m/s", show: "mode=guided&truth.eddy.on" },
+    { t: "range", k: "truth.eddy.R", label: "Eddy radius R", min: 15, max: 80, step: 1, unit: "m", show: "mode=guided&truth.eddy.on" },
     { t: "range", k: "truth.cGround", label: "δc at the ground", min: -2, max: 2, step: 0.1, unit: "m/s" },
     { t: "range", k: "truth.cGrad", label: "∂c/∂z", min: -0.02, max: 0.02, step: 0.001, unit: "1/s" },
-    { t: "check", k: "truth.bubble.on", label: "Warm bubble (drag ◎)" },
-    { t: "range", k: "truth.bubble.dC", label: "Bubble δc", min: -3, max: 3, step: 0.1, unit: "m/s", show: "truth.bubble.on" },
-    { t: "range", k: "truth.bubble.R", label: "Bubble radius", min: 15, max: 80, step: 1, unit: "m", show: "truth.bubble.on" },
-    { t: "seg", k: "truth.checker.mode", label: "Checkerboard", opts: [["off", "Off"], ["wind", "Wind"], ["c", "Sound speed"]] },
-    { t: "range", k: "truth.checker.size", label: "Cell size ℓ", min: 30, max: 150, step: 5, unit: "m", show: "truth.checker.mode!=off" },
-    { t: "range", k: "truth.checker.amp", label: "Amplitude", min: 0.5, max: 4, step: 0.1, unit: "m/s", show: "truth.checker.mode!=off" },
-    { t: "check", k: "truth.ghost.on", label: "Ghost: invisible potential flow" },
-    { t: "range", k: "truth.ghost.amp", label: "Ghost peak speed", min: 0.5, max: 4, step: 0.1, unit: "m/s", show: "truth.ghost.on" }
+    { t: "check", k: "truth.bubble.on", label: "Warm bubble (drag ◎)", show: "mode=guided" },
+    { t: "range", k: "truth.bubble.dC", label: "Bubble δc", min: -3, max: 3, step: 0.1, unit: "m/s", show: "mode=guided&truth.bubble.on" },
+    { t: "range", k: "truth.bubble.R", label: "Bubble radius", min: 15, max: 80, step: 1, unit: "m", show: "mode=guided&truth.bubble.on" },
+    { t: "seg", k: "truth.checker.mode", label: "Checkerboard", opts: [["off", "Off"], ["wind", "Wind"], ["c", "Sound speed"]], show: "mode=guided" },
+    { t: "range", k: "truth.checker.size", label: "Cell size ℓ", min: 30, max: 150, step: 5, unit: "m", show: "mode=guided&truth.checker.mode!=off" },
+    { t: "range", k: "truth.checker.amp", label: "Amplitude", min: 0.5, max: 4, step: 0.1, unit: "m/s", show: "mode=guided&truth.checker.mode!=off" },
+    { t: "check", k: "truth.ghost.on", label: "Ghost: invisible potential flow", show: "mode=guided" },
+    { t: "range", k: "truth.ghost.amp", label: "Ghost peak speed", min: 0.5, max: 4, step: 0.1, unit: "m/s", show: "mode=guided&truth.ghost.on" }
   ] },
   { group: "Nodes", items: [{ t: "layout" }, { t: "nodebtns" }] },
   { group: "Data", items: [
@@ -158,6 +227,7 @@ const fmt = (v, d) => (Math.abs(v) < 0.5 * Math.pow(10, -d) ? 0 : v).toFixed(d);
    4) The page
    ========================================================================= */
 let inst = null;
+let savedBuild = null;                      // the builder scene of this visit: the home page and #/play/build show the same one
 MF.playground = {
   // opt.compact: the home-page version (controls folded away, no data table or explanations)
   mount(el, expId, opt) { if (inst) inst.destroy(); inst = new Playground(el, expId, opt); return inst; },
@@ -171,18 +241,43 @@ MF.playground = {
     const host = document.createElement("div");
     host.style.cssText = "position:absolute;left:-10000px;top:0;width:1000px";
     document.body.appendChild(host);
-    const out = [], p = new Playground(host, DEFAULT_EXP);
+    const out = [], p = new Playground(host, "e2", { ephemeral: true });
+    // pair counts that the texts in content/playground.js quote: a change of the model or of a layout must not pass unnoticed
+    const QUOTED = { e8: { ok: 22, blocked: 6, noray: 0 }, build: { ok: 18, blocked: 0, noray: 3 } };
     Object.keys(EXPS).forEach(id => {
       try {
         p.loadExp(id);
         const r = p.flush(), r2 = p.flush({ right: "std" }), r3 = p.flush({ right: "err", color: "c" });
-        const err = r.err || r2.err || r3.err;
-        out.push({ exp: id, ok: !err && isFinite(r.chi2), msg: err || `χ²/N = ${r.chi2.toFixed(2)}, wind error in hull ${r.eU.toFixed(3)} m/s`, r });
+        const err = r.err || r2.err || r3.err, q = QUOTED[id];
+        const bad = q && Object.keys(q).some(k => r.pairs[k] !== q[k]) ? `pairs ok/blocked/no ray = ${r.pairs.ok}/${r.pairs.blocked}/${r.pairs.noray}, but the text quotes ${q.ok}/${q.blocked}/${q.noray}` : "";
+        out.push({ exp: id, ok: !err && !bad && isFinite(r.chi2), msg: err || bad || `χ²/N = ${r.chi2.toFixed(2)}, wind error in hull ${r.eU.toFixed(3)} m/s`, r });
       } catch (e) { out.push({ exp: id, ok: false, msg: e.message }); }
     });
     p.destroy();
+    try {                                      // the builder: every building block, every preset, every view
+      const c = new Playground(host, "build", { compact: true, ephemeral: true });
+      const r0 = c.flush(null, 4);
+      ["source", "sink", "vccw", "vcw", "dipole", "stag"].forEach((k, i) => c.addElem(k, 60 + 55 * i, 50 + 25 * (i % 3)));
+      const r1 = c.flush({ arrows: "total" }, 4);
+      c.preset("step");
+      const r2 = c.flush({ right: "err" }, 4);
+      c.preset("hill");
+      const r3 = c.flush({ right: "std", color: "vort" }, 4);
+      const nl = c.streamlines().t.length, placed = c.elems().length, notes = c.notes();
+      // the cylinder of the text: uniform 4 m/s, core 8 m, dipole 8000 m³/s against the wind → that mission, and only that one
+      c.loadExp("build", true);
+      const st = c.state(); st.truth.profile = "uniform"; st.truth.U0 = 4; st.truth.core = 8;
+      const k = c.addElem("dipole", 200, 100); c.elems()[k].q = 8000; c.elems()[k].beta = Math.PI;
+      c.sync(); const r4 = c.flush(null, 4), miss = c.missions().join();
+      c.destroy();
+      const err = r0.err || r1.err || r2.err || r3.err || r4.err;
+      const fin = [r0, r1, r2, r3, r4].every(r => isFinite(r.chi2) && isFinite(r.eU));
+      const okNotes = notes.length === 6 && notes.every(t => typeof t === "string" && t.length > 10);
+      out.push({ exp: "builder", ok: !err && fin && placed === 6 && nl > 8 && okNotes && miss === "false,false,false,true",
+        msg: err || `${placed} blocks, ${nl} streamlines, ${notes.length} notes, missions ${miss}; wind error in hull ${r0.eU.toFixed(3)} (boundary layer only), ${r1.eU.toFixed(3)} (six blocks) m/s`, r: r0 });
+    } catch (e) { out.push({ exp: "builder", ok: false, msg: e.message }); }
     try {                                      // the compact home-page version: mount, switch experiment, compute
-      const c = new Playground(host, "e8", { compact: true });
+      const c = new Playground(host, "e8", { compact: true, ephemeral: true });
       const r = c.flush(null, 4);
       c.loadExp("e2");
       const r2 = c.flush({ fronts: "all" }, 4);
@@ -197,17 +292,23 @@ function parseText() {
   const tpl = document.createElement("template");
   tpl.innerHTML = (MF.pageHTML && MF.pageHTML("play")) || "";
   const part = (id) => { const s = tpl.content.querySelector(`section[data-part="${id}"]`); return s ? s.innerHTML : ""; };
+  // no: the badge of the chip and of the sidebar entry (the number of a guided experiment, a mark for the builder)
   const exps = Array.from(tpl.content.querySelectorAll("section[data-exp]")).map(s => ({
-    id: s.dataset.exp, title: s.dataset.title || s.dataset.exp, short: s.dataset.short || s.dataset.exp, html: s.innerHTML }));
+    id: s.dataset.exp, no: /^e[0-9]+$/.test(s.dataset.exp) ? s.dataset.exp.slice(1) : "✦",
+    title: s.dataset.title || s.dataset.exp, short: s.dataset.short || s.dataset.exp, html: s.innerHTML }));
   return { lead: part("lead"), how: part("how"), limits: part("limits"), exps };
 }
 
 function Playground(root, expId, opt) {
   const PM = MF.playModel, LX = PM.LX, LZ = PM.LZ, C0 = PM.C0;
   const compact = !!(opt && opt.compact);
+  const ephemeral = !!(opt && opt.ephemeral);                // self-test instances neither read nor write the saved builder scene
   const GX = 100, GZ = 50, SX = 50, SZ = 25;                 // field grid (4 m) and error-bar grid (8 m)
   const text = parseText();
   let S = null, nodes = [], nextId = 1, sel = -1, expCur = null;
+  let tool = null, selE = -1, undo = null, flashT = 0;       // builder: armed palette tool, selected building block, one-step undo
+  const SL = { sig: null, t: [], ver: -1, r: [] };           // streamlines of the true and of the reconstructed field
+  const build = () => !!S && S.mode === "build";
   let T = null, pairs = [], M = null, sol = null, hull = [], meanU = [0, 0];
   let G = null, Gstd = null, scales = null, dark = false, metrics = null, loo = null, looBusy = false;
   let raf = 0, level = -1, drag = null, hover = null, dead = false, lastErr = null, curArrowMax = 1;
@@ -220,6 +321,7 @@ function Playground(root, expId, opt) {
   const offS = document.createElement("canvas"); offS.width = SX; offS.height = SZ;
 
   root.innerHTML = shellHTML();
+  root.classList.add("pl-root");
   root.classList.toggle("pl-compact", compact);
   const $ = (sel_) => root.querySelector(sel_);
   const cvL = $("canvas[data-panel=truth]"), cvR = $("canvas[data-panel=right]");
@@ -231,9 +333,9 @@ function Playground(root, expId, opt) {
   document.addEventListener("mfat:theme", onTheme);
   loadExp(expId && EXPS[expId] ? expId : DEFAULT_EXP);
 
-  this.loadExp = (id) => loadExp(id && EXPS[id] ? id : DEFAULT_EXP);
+  this.loadExp = (id, fresh) => loadExp(id && EXPS[id] ? id : DEFAULT_EXP, fresh);
   this.destroy = () => {
-    dead = true; cancelAnimationFrame(raf); cancelAnimationFrame(playRaf); clearTimeout(FR.timer);
+    dead = true; cancelAnimationFrame(raf); cancelAnimationFrame(playRaf); clearTimeout(FR.timer); clearTimeout(flashT);
     ro.disconnect(); document.removeEventListener("mfat:theme", onTheme);
   };
   this.flush = (view, lv) => {                // run the pending update now (self-test, console experiments)
@@ -255,33 +357,60 @@ function Playground(root, expId, opt) {
   this.state = () => S;
   this.exp = () => expCur;
   this.nodes = () => nodes;
-  this.sync = () => syncControls();          // after changing the state from outside (tools/play_shot.html)
+  this.sync = () => { syncControls(); renderSel(); };   // after changing the state from outside (tools/shot.py scripts)
+  // the builder, for tests and console experiments
+  this.addElem = (key, x, z) => { const i = addElem(key, x, z); if (i >= 0) afterChange("truth.elems"); renderSel(); return i; };
+  this.addNodeAt = (kind, x, z) => { const i = addNodeAt(kind, x, z); if (i >= 0) afterChange("layout"); renderSel(); return i; };
+  this.preset = (k) => preset(k);
+  this.arm = (k) => toolClick(k, false);
+  this.tool = () => tool;
+  this.elems = () => S.truth.elems;
+  this.selection = () => ({ node: sel, elem: selE });
+  this.streamlines = () => { if (T && sol) streamlines(); return SL; };
+  this.geom = (which) => geom(which === "right" ? cvR : cvL);
+  this.notes = () => S.truth.elems.map(elemNote);            // the lecture line of every building block
+  this.missions = () => missNow.slice();                     // which missions the current scene fulfils
 
   /* ---------- markup ---------- */
   function shellHTML() {
-    const chips = text.exps.map(e => `<a class="pl-chip" data-exp="${esc(e.id)}" href="#/play/${esc(e.id)}"><b>${esc(e.id.slice(1))}</b> ${esc(e.short)}</a>`).join("");
+    const chips = text.exps.map(e => `<a class="pl-chip" data-exp="${esc(e.id)}" href="#/play/${esc(e.id)}"><b>${esc(e.no)}</b> ${esc(e.short)}</a>`).join("");
     const opt = (o, v) => `<option value="${o[0]}"${o[0] === v ? " selected" : ""}>${esc(o[1])}</option>`;
+    const tools = (keys, label) => `<span class="pl-tools" role="group" aria-label="${label}" data-show="mode=build">${keys.map(k =>
+      `<button type="button" class="pl-tool" data-tool="${k}" aria-pressed="false" title="${esc(TOOLS[k].tip)}">${ICON[k]}<span>${esc(TOOLS[k].label)}</span></button>`).join("")}</span>`;
     const head = compact ? "" : `<div class="phead"><span class="pnum" style="--pc:var(--accent)">▶</span><div><h1>2D tomography playground</h1>
         <div class="psec">Parts 4–7 live, in a vertical slice</div></div></div>
       <div class="lead pl-lead">${text.lead}</div>`;
     const tail = compact
-      ? `<details class="x pl-more"><summary>Change the scene, the nodes, the data and the inversion</summary><div class="xb"><div class="pl-ctrl" data-o="ctrl"></div></div></details>
+      ? `<details class="x pl-more"><summary>Change the nodes, the data and the inversion</summary><div class="xb"><div class="pl-ctrl" data-o="ctrl"></div></div></details>
         <p class="pl-full"><a class="btn small" data-o="full" href="#/play">Open the full playground: data table and how it works →</a></p>`
       : `<div class="pl-ctrl" data-o="ctrl"></div>
       <details class="x pl-table"><summary>Data table: every datum, measured and fitted</summary><div class="xb"><div class="tw" data-o="table"></div></div></details>
       <h2 class="grp">How it works</h2>${text.how}
       <h2 class="grp">What the playground leaves out</h2><div class="pl-limits">${text.limits}</div>`;
     return `${head}
-      <nav class="pl-chips" aria-label="Guided experiments">${chips}${compact ? `<span class="pl-chips-end"><button type="button" class="btn small" data-act="reset" title="Put this experiment back to its starting scene">↺ Reset</button></span>` : ""}</nav>
+      <nav class="pl-chips" aria-label="Builder and guided experiments">${chips}${compact ? `<span class="pl-chips-end"><button type="button" class="btn small" data-act="reset" title="Put this experiment back to its starting scene">↺ Reset</button></span>` : ""}</nav>
+      <div class="pl-bbar" data-show="mode=build">
+        <span class="pl-bl">Terrain</span>
+        <span class="seg" data-preset role="group" aria-label="Terrain preset">${Object.keys(PRESETS).map(k => `<button type="button" data-val="${k}">${esc(PRESETS[k].label)}</button>`).join("")}</span>
+        <span class="pl-bend">
+          <button type="button" class="btn small" data-act="undo" title="Take back the last removal, terrain change, clearing or reset">↶ Undo</button>
+          <button type="button" class="btn small" data-act="clear" title="Remove all building blocks; wind, terrain and nodes stay">Clear blocks</button>
+          <button type="button" class="btn small" data-act="reset" title="Back to the starting scene: flat ground, boundary-layer wind, no building blocks">↺ Reset</button>
+          ${compact ? `<a class="btn small" href="#/play/e1">Guided experiments →</a>` : ""}
+        </span>
+      </div>
       <div class="pl-exp" aria-live="polite"></div>
+      <div class="pl-main">
       <div class="pl-bars">
       <div class="pl-viewbar">
         <label>Colour <select data-v="color">${Object.keys(QTY).map(k => opt([k, QTY[k].label.split(" (")[0]], "")).join("")}</select></label>
+        <label class="chk"><input type="checkbox" data-v="lines"> streamlines</label>
         <label>Arrows <select data-v="arrows">${[["dev", "wind minus its mean"], ["total", "total wind"], ["off", "off"]].map(o => opt(o, "")).join("")}</select></label>
+        <span class="pl-vl" data-show="mode=build">Field 2 shows</span>
         <span class="seg" data-v="right" role="group" aria-label="Right panel">${[["rec", "Reconstruction"], ["err", "Error"], ["std", "Posterior std"]].map(o => `<button type="button" data-val="${o[0]}">${o[1]}</button>`).join("")}</span>
         <label class="chk"><input type="checkbox" data-v="rays"> rays</label>
       </div>
-      <div class="pl-viewbar pl-frontbar">
+      <div class="pl-viewbar pl-frontbar" data-show="mode=guided">
         <label>Fronts <select data-v="fronts" aria-label="Which pulse fronts to draw"></select></label>
         <label>Magnify deviations <select data-v="mag">${[["1", "×1 (true geometry)"], ["10", "×10"], ["30", "×30"], ["100", "×100"]].map(o => opt(o, "")).join("")}</select></label>
         <label class="chk"><input type="checkbox" data-v="spheres"> uniform-field spheres (12)</label>
@@ -292,18 +421,29 @@ function Playground(root, expId, opt) {
       </div>
       </div>
       <div class="pl-panels">
-        <figure class="pl-panel"><figcaption class="pl-pt"><b>Truth</b> <span data-o="ttl-l"></span></figcaption>
-          <canvas data-panel="truth" tabindex="0" aria-label="True field with nodes; drag nodes, the eddy and the bubble"></canvas>
+        <figure class="pl-panel"><figcaption class="pl-pt"><span class="pl-ptt"><b data-o="ttl-l0">Truth</b> <span data-o="ttl-l"></span></span>${tools(["source", "sink", "vccw", "vcw", "dipole", "stag"], "Add a building block to the wind field")}</figcaption>
+          <canvas data-panel="truth" tabindex="0"></canvas>
+          <div class="pl-selbar" data-o="sel-t" data-show="mode=build"></div>
           <div class="pl-legend" data-o="leg-l"></div></figure>
-        <figure class="pl-panel"><figcaption class="pl-pt"><b data-o="ttl-r">Reconstruction</b> <span data-o="ttl-r2"></span></figcaption>
-          <canvas data-panel="right" tabindex="0" aria-label="Reconstructed field, error or posterior standard deviation"></canvas>
+        <figure class="pl-panel"><figcaption class="pl-pt"><span class="pl-ptt"><b data-o="ttl-r">Reconstruction</b> <span data-o="ttl-r2"></span></span>${tools(["mic", "drone"], "Add a microphone or a drone")}</figcaption>
+          <canvas data-panel="right" tabindex="0"></canvas>
+          <div class="pl-selbar" data-o="sel-m" data-show="mode=build"></div>
           <div class="pl-legend" data-o="leg-r"></div></figure>
+        <div class="pl-legends" data-show="mode=build"><div class="pl-legend" data-o="leg-b1"></div><div class="pl-legend" data-o="leg-b2"></div></div>
+      </div>
+      <div class="pl-readout" data-o="readout"></div>
+      <aside class="pl-side" data-show="mode=build" aria-label="Score, wind and terrain of the builder">
+        <div class="pl-score" data-o="score"></div>
+        <div class="pl-miss" data-o="miss" aria-live="polite"></div>
+        ${SIDE.map(g => `<fieldset class="pl-fs"><legend>${esc(g.group)}</legend>${g.items.map(itemHTML).join("")}</fieldset>`).join("")}
+      </aside>
       </div>
       <p class="pl-key">▲ microphone on a 2 m mast · ⊗ drone · dashed outline: convex hull of the nodes · thin lines: rays (or straight chords) of the measured pairs ·
-        <span class="sw sw-b"></span>straight line runs through the ground · <span class="sw sw-n"></span>no direct ray: refraction bends it into the ground</p>
+        <span class="sw sw-b"></span>straight line runs through the ground · <span class="sw sw-n"></span>no direct ray above the ground in at least one direction (refraction: shadow zone)</p>
+      <p class="pl-key" data-show="mode=build">Field 1: ⊕ source · ⊖ sink · ↺ ↻ vortex · → dipole (the arrow is its axis) · ⊥ stagnation flow on the ground · dotted circle: the smoothed core of the selected block ·
+        small grey marks: the nodes of field 2 · lines with arrowheads: streamlines</p>
       <p class="pl-key" data-o="tkey" hidden></p>
       <p class="pl-key" data-o="fkey" hidden></p>
-      <div class="pl-readout" data-o="readout">Hover over a panel to read values. Drag nodes in either panel; masts slide along the ground. Double-click: add a drone / remove a node.</div>
       <div class="pl-metrics" data-o="metrics"></div>
       ${tail}`;
   }
@@ -329,16 +469,26 @@ function Playground(root, expId, opt) {
   }
 
   /* ---------- state ---------- */
-  function loadExp(id) {
+  function loadExp(id, fresh, keepUndo) {
     setPlaying(false);
     expCur = id;
     S = BASE(); EXPS[id](S);
     nextId = 1;                                // node ids seed the noise: every experiment starts with the same draw
     setLayout(S.layout);
+    tool = null; selE = -1; hover = null;
+    if (!keepUndo) undo = null;
+    if (S.mode === "build" && savedBuild && !fresh && !ephemeral) restore(savedBuild);   // carry on with the scene built earlier
     loo = null;
+    const bm = S.mode === "build";
+    root.classList.toggle("pl-build", bm);
+    cvL.setAttribute("aria-label", bm ? "Field 1, your wind field: choose a building block above, then click here to place it; drag a block to move it"
+      : "True field with nodes; drag nodes, the eddy and the bubble");
+    cvR.setAttribute("aria-label", bm ? "Field 2, the measured wind field, with the microphones and drones; drag them to move them"
+      : "Reconstructed field, error or posterior standard deviation");
     const e = text.exps.find(x => x.id === id);
-    const box = $(".pl-exp");
-    const head = e ? `<div class="pl-exph"><h2>${esc(e.title)}</h2><button type="button" class="btn small" data-act="reset">↺ Reset experiment</button></div>` : "";
+    const box = $(".pl-exp"), main = $(".pl-main");
+    if (bm) main.appendChild(box); else main.before(box);  // the builder keeps its two fields at the top: its text stands beside them
+    const head = e ? `<div class="pl-exph"><h2>${esc(e.title)}</h2>${bm ? "" : `<button type="button" class="btn small" data-act="reset">↺ Reset experiment</button>`}</div>` : "";
     if (e && compact) {                        // home page: one line (title and goal) that opens into the walk-through,
       const tpl = document.createElement("template");   // so that the panels stay on the first screen
       tpl.innerHTML = e.html;
@@ -349,11 +499,19 @@ function Playground(root, expId, opt) {
       const full = $("[data-o=full]");
       if (full) full.setAttribute("href", `#/play/${id}`);
     } else box.innerHTML = e ? head + e.html : "";
+    $("[data-o=readout]").textContent = bm ? "Hover over a field to read the true and the measured wind at that point."
+      : "Hover over a panel to read values. Drag nodes in either panel; masts slide along the ground. Double-click: add a drone / remove a node.";
     if (MF.typeset) MF.typeset(box);
     root.querySelectorAll(".pl-chip").forEach(a => a.classList.toggle("on", a.dataset.exp === id));
-    syncControls();
+    syncControls(); renderSel();
     schedule(4);
   }
+  const snapshot = () => JSON.stringify({ S, nodes, nextId });
+  function restore(json) {
+    const o = JSON.parse(json);
+    S = o.S; nodes = o.nodes; nextId = o.nextId; sel = -1; selE = -1; tool = null; loo = null;
+  }
+  function pushUndo() { if (build()) undo = snapshot(); }
   function setLayout(k) {
     S.layout = k;
     nodes = LAYOUTS[k].nodes.map(n => ({ id: nextId++, kind: n[0], x: n[1], z: n[2] || 0 }));
@@ -386,17 +544,35 @@ function Playground(root, expId, opt) {
       else el.value = v;
     });
     $("[data-o=layout]").value = LAYOUTS[S.layout] ? S.layout : "custom";
-    root.querySelectorAll("[data-show]").forEach(el => {
-      const m = el.dataset.show.match(/^([\w.]+)(!?=)?(.*)$/), v = getK(S, m[1]);
-      el.hidden = !(m[2] === "=" ? String(v) === m[3] : m[2] === "!=" ? String(v) !== m[3] : !!v);
+    root.querySelectorAll("[data-show]").forEach(el => {     // conditions joined by "&": path, path=value or path!=value
+      el.hidden = !el.dataset.show.split("&").every(c => {
+        const m = c.match(/^([a-zA-Z0-9_.]+)(!?=)?(.*)$/), v = getK(S, m[1]);
+        return m[2] === "=" ? String(v) === m[3] : m[2] === "!=" ? String(v) !== m[3] : !!v;
+      });
     });
     root.querySelectorAll("[data-val]").forEach(el => { if (el.tagName === "SPAN") el.textContent = valText(el.dataset.val); });
+    // the builder: presets, palettes, undo
+    root.querySelectorAll("[data-preset] button").forEach(b => b.classList.toggle("on", b.dataset.val === S.truth.terrain));
+    root.querySelectorAll("[data-tool]").forEach(b => {
+      const t = TOOLS[b.dataset.tool], on = tool === b.dataset.tool;
+      b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false");
+      b.disabled = t.type ? S.truth.elems.length >= MAX_ELEMS : nodes.length >= MAX_NODES;
+    });
+    const ub = root.querySelector('[data-act="undo"]');
+    if (ub) ub.disabled = !undo;
+    root.classList.toggle("pl-arm-t", !!tool && !!TOOLS[tool].type);
+    root.classList.toggle("pl-arm-m", !!tool && !TOOLS[tool].type);
+    root.classList.toggle("pl-hold", !!tool || sel >= 0 || selE >= 0);
+    if (build()) elVals();
   }
   function valText(k) {
     const v = getK(S, k), inp = root.querySelector(`input[data-k="${k}"]`), unit = inp ? inp.dataset.unit : "";
     const step = inp ? +inp.step : 0.1, d = step >= 1 ? 0 : step >= 0.1 ? 1 : step >= 0.01 ? 2 : 3;
-    if (k === "truth.stepH") return `${v} m → upper plateau at ${S.truth.stepBase + v} m`;
-    if (k === "truth.stepL") return `${v} m (mean slope ${(Math.atan(S.truth.stepH / v) * 180 / Math.PI).toFixed(0)}°)`;
+    if (k === "truth.stepH") return build() ? `${v} m` : `${v} m → far downstream ${S.truth.stepBase + v} m a.s.l.`;
+    if (k === "truth.stepL") {               // the ground gains less than H along the slope (it reaches H only far downstream)
+      const tr = PM.makeTerrain("step", 0, 80, { H: S.truth.stepH, L: v, xm: S.truth.stepX }), rise = PM.groundZ(tr, tr.x2) - PM.groundZ(tr, tr.x1);
+      return `${v} m (rises ${rise.toFixed(0)} m: ${(Math.atan(rise / v) * 180 / Math.PI).toFixed(0)}°)`;
+    }
     return (k === "inv.lg" ? `${fmt(v, 1)} (γ = ${fmtG(Math.pow(10, v))})` : fmt(v, d)) + (unit ? " " + unit : "");
   }
 
@@ -406,6 +582,12 @@ function Playground(root, expId, opt) {
       const el = e.target;
       if (el.dataset.k && el.type === "range") { setK(S, el.dataset.k, +el.value); afterChange(el.dataset.k); }
       else if (el.hasAttribute("data-ft")) { setPlaying(false); S.view.ft = +el.value; syncFronts(); schedule(0); }
+      else if (el.hasAttribute("data-elq") || el.hasAttribute("data-elb")) {     // strength and axis of the selected building block
+        const en = S.truth.elems[selE];
+        if (!en) return;
+        if (el.hasAttribute("data-elq")) en.q = +el.value; else en.beta = +el.value * Math.PI / 180;
+        elVals(); loo = null; schedule(4);
+      }
     });
     root.addEventListener("change", (e) => {
       const el = e.target;
@@ -423,6 +605,8 @@ function Playground(root, expId, opt) {
       if (chip) { e.preventDefault(); loadExp(chip.dataset.exp); return; }   // on the home page experiments switch in place
       const b = e.target.closest("button");
       if (!b || !root.contains(b)) return;
+      if (b.dataset.tool) { toolClick(b.dataset.tool, e.detail === 0); return; }   // detail 0: pressed with the keyboard
+      if (b.parentElement.hasAttribute("data-preset")) { preset(b.dataset.val); return; }
       const segK = b.parentElement.dataset.k, segV = b.parentElement.dataset.v;
       if (segK) { setK(S, segK, b.dataset.val); afterChange(segK); return; }
       if (segV) { S.view[segV] = b.dataset.val; syncControls(); schedule(0); return; }
@@ -430,9 +614,17 @@ function Playground(root, expId, opt) {
       if (act === "play") setPlaying(!playing);
       else if (act === "reseed") { S.data.seed++; schedule(3); }
       else if (act === "auto") autoGamma();
-      else if (act === "reset") loadExp(expCur);
+      else if (act === "reset") { if (build()) { pushUndo(); loadExp(expCur, true, true); } else loadExp(expCur); }
+      else if (act === "clear") clearElems();
+      else if (act === "undo") undoLast();
+      else if (act === "el-remove") removeElem(selE);
       else if (act === "add-mic" || act === "add-drone") addNode(act === "add-mic" ? "mic" : "drone");
       else if (act === "remove") removeNode(sel);
+    });
+    root.addEventListener("keydown", (e) => {              // Esc: put the armed tool down, then drop the selection
+      if (e.key !== "Escape" || !build()) return;
+      if (tool) tool = null; else if (sel >= 0 || selE >= 0) { sel = -1; selE = -1; } else return;
+      syncControls(); renderSel(); schedule(0);
     });
     const tbl = root.querySelector(".pl-table");
     if (tbl) tbl.addEventListener("toggle", () => { if (tbl.open) renderTable(); });
@@ -441,7 +633,7 @@ function Playground(root, expId, opt) {
       cv.addEventListener("pointermove", onMove);
       cv.addEventListener("pointerup", onUp);
       cv.addEventListener("pointercancel", onUp);
-      cv.addEventListener("pointerleave", () => { hover = null; readout(); });
+      cv.addEventListener("pointerleave", () => { hover = null; readout(); if (tool) schedule(0); });
       cv.addEventListener("dblclick", onDbl);
       cv.addEventListener("keydown", onKey);
     });
@@ -461,36 +653,66 @@ function Playground(root, expId, opt) {
   // The panels follow: they are laid out and drawn in page units, and one page unit is ui screen pixels.
   const uiScale = () => Math.max(1, (parseFloat(getComputedStyle(document.documentElement).fontSize) || 100) / 100);
   function geom(cv) {
-    const ui = uiScale(), W = (cv.parentElement.clientWidth || 600) / ui, ml = 36, mr = 8, mt = 6, mb = 22;
+    // builder: field 1 has no x labels of its own; field 2 right below it carries them
+    const ui = uiScale(), W = (cv.parentElement.clientWidth || 600) / ui, ml = 36, mr = 8, mt = 6, mb = build() && cv === cvL ? 7 : 22;
     const pw = Math.max(120, W - ml - mr), ph = pw * LZ / LX;
-    return { W, H: ph + mt + mb, ml, mt, pw, ph, sx: pw / LX, ui };
+    return { W, H: ph + mt + mb, ml, mt, mb, pw, ph, sx: pw / LX, ui };
   }
   const toPx = (g, x, z) => [g.ml + x * g.sx, g.mt + (LZ - z) * g.sx];
   const toXZ = (g, px, py) => [(px - g.ml) / g.sx, LZ - (py - g.mt) / g.sx];
   function evPos(cv, e) { const r = cv.getBoundingClientRect(), ui = uiScale(); return [(e.clientX - r.left) / ui, (e.clientY - r.top) / ui]; }
 
   /* ---------- pointer ---------- */
-  function hit(cv, px, py) {
-    const g = geom(cv);
-    let best = -1, bd = 14;
+  // where a building block is grabbed and drawn: its point; a stagnation flow sits on the ground, its mark just above it
+  const elemPx = (g, en) => { const p = toPx(g, en.x, en.z); if (en.type === "stag") p[1] -= 11; return p; };
+  function hit(cv, px, py, touch) {
+    const g = geom(cv), R = touch ? 22 : 14;
+    let best = -1, bd = R;
+    if (build()) {                             // builder: building blocks live in field 1, nodes in field 2
+      if (cv === cvL) {
+        S.truth.elems.forEach((en, i) => { const p = elemPx(g, en), d = Math.hypot(p[0] - px, p[1] - py); if (d < bd) { bd = d; best = i; } });
+        return best >= 0 ? { kind: "elem", i: best } : null;
+      }
+      nodes.forEach((n, i) => { const p = toPx(g, n.x, n.z), d = Math.hypot(p[0] - px, p[1] - py); if (d < bd) { bd = d; best = i; } });
+      return best >= 0 ? { kind: "node", i: best } : null;
+    }
     nodes.forEach((n, i) => { const p = toPx(g, n.x, n.z), d = Math.hypot(p[0] - px, p[1] - py); if (d < bd) { bd = d; best = i; } });
     if (best >= 0) return { kind: "node", i: best };
     if (cv === cvL) {
       const t = S.truth;
-      if (t.eddy.on) { const p = toPx(g, t.eddy.x, t.eddy.z); if (Math.hypot(p[0] - px, p[1] - py) < 14) return { kind: "eddy" }; }
-      if (t.bubble.on) { const p = toPx(g, t.bubble.x, t.bubble.z); if (Math.hypot(p[0] - px, p[1] - py) < 14) return { kind: "bubble" }; }
+      if (t.eddy.on) { const p = toPx(g, t.eddy.x, t.eddy.z); if (Math.hypot(p[0] - px, p[1] - py) < R) return { kind: "eddy" }; }
+      if (t.bubble.on) { const p = toPx(g, t.bubble.x, t.bubble.z); if (Math.hypot(p[0] - px, p[1] - py) < R) return { kind: "bubble" }; }
     }
     return null;
   }
   function onDown(e) {
-    const cv = e.currentTarget, [px, py] = evPos(cv, e), h = hit(cv, px, py);
-    if (h && h.kind === "node") sel = h.i;
+    const cv = e.currentTarget, [px, py] = evPos(cv, e), touch = e.pointerType === "touch";
+    let h = null;
+    if (build() && tool) {                     // an armed tool: this click places it (and the item can be dragged on at once)
+      const t = TOOLS[tool], top = cv === cvL;
+      if (!!t.type !== top) { hintFlash(top, top ? "Microphones and drones go into field 2 below." : "Building blocks go into field 1 above."); return; }
+      const [x, z] = toXZ(geom(cv), px, py);
+      const i = t.type ? addElem(tool, x, z) : addNodeAt(t.node, x, z);
+      if (i < 0) return;
+      const full = t.type ? S.truth.elems.length >= MAX_ELEMS : nodes.length >= MAX_NODES;
+      if (!e.shiftKey || full) tool = null;
+      h = { kind: t.type ? "elem" : "node", i };
+      afterChange(t.type ? "truth.elems" : "layout");
+      renderSel();
+    } else {
+      h = hit(cv, px, py, touch);
+      const s0 = sel, e0 = selE;
+      if (h && h.kind === "node") { sel = h.i; selE = -1; }
+      else if (h && h.kind === "elem") { selE = h.i; sel = -1; }
+      else if (!h) { sel = -1; selE = -1; }
+      if (build() && (s0 !== sel || e0 !== selE)) renderSel();
+    }
     if (h) {
       drag = Object.assign({ cv }, h);
       try { cv.setPointerCapture(e.pointerId); } catch (err) { /* synthetic or already-released pointer */ }
       e.preventDefault();
+      try { cv.focus({ preventScroll: true }); } catch (err) { /* not focusable */ }
     }
-    else if (sel >= 0) sel = -1;
     schedule(0);
   }
   function onMove(e) {
@@ -499,31 +721,191 @@ function Playground(root, expId, opt) {
     if (drag) {
       x = Math.min(LX - 2, Math.max(2, x)); z = Math.min(LZ - 2, Math.max(0, z));
       if (drag.kind === "node") { const n = nodes[drag.i]; n.x = x; n.z = z; S.layout = "custom"; $("[data-o=layout]").value = "custom"; }
+      else if (drag.kind === "elem") { const en = S.truth.elems[drag.i]; en.x = x; en.z = z; clampElem(en); elVals(); }
       else { const o = S.truth[drag.kind]; o.x = x; o.z = Math.max(z, (T ? T.ground(x) : 0) + 5); }
       loo = null;
       schedule(4);
       return;
     }
-    const h = hit(cv, px, py);
-    cv.style.cursor = h ? "grab" : "crosshair";
-    hover = x >= 0 && x <= LX && z >= 0 && z <= LZ ? { x, z } : null;
+    if (tool) cv.style.cursor = !!TOOLS[tool].type === (cv === cvL) ? "copy" : "not-allowed";
+    else cv.style.cursor = hit(cv, px, py, e.pointerType === "touch") ? "grab" : "crosshair";
+    hover = x >= 0 && x <= LX && z >= 0 && z <= LZ ? { x, z, cv } : null;
     readout();
+    if (tool) schedule(0);                     // the ghost of the armed tool follows the pointer
   }
   function onUp(e) { if (drag) { try { drag.cv.releasePointerCapture(e.pointerId); } catch (err) { /* already released */ } drag = null; schedule(0); } }
   function onDbl(e) {
+    if (build()) return;                       // the builder adds and removes with its buttons only
     const cv = e.currentTarget, [px, py] = evPos(cv, e), h = hit(cv, px, py);
     if (h && h.kind === "node") { removeNode(h.i); return; }
     const [x, z] = toXZ(geom(cv), px, py);
     if (x > 0 && x < LX && z > 0 && z < LZ) { nodes.push({ id: nextId++, kind: "drone", x, z }); sel = nodes.length - 1; S.layout = "custom"; afterChange("layout"); }
   }
   function onKey(e) {
-    if (sel < 0) return;
-    const d = e.shiftKey ? 10 : 2, n = nodes[sel];
+    const d = e.shiftKey ? 10 : 2;
     const mv = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, d], ArrowDown: [0, -d] }[e.key];
+    const del = e.key === "Delete" || e.key === "Backspace";
+    if (build() && e.currentTarget === cvL) {  // field 1: the selected building block
+      const en = S.truth.elems[selE];
+      if (!en) return;
+      if (mv) { en.x += mv[0]; en.z += mv[1]; clampElem(en); e.preventDefault(); afterChange("truth.elems"); }
+      else if (del) { e.preventDefault(); removeElem(selE); }
+      else if (e.key === "+" || e.key === "-") {
+        const sp = ELEM[en.type], lo = en.type === "dipole" ? 0 : -sp.max;
+        en.q = Math.min(sp.max, Math.max(lo, +(en.q + (e.key === "+" ? sp.step : -sp.step)).toFixed(4)));
+        e.preventDefault(); afterChange("truth.elems"); renderSel();
+      }
+      return;
+    }
+    if (sel < 0) return;
+    const n = nodes[sel];
     if (mv) { n.x += mv[0]; n.z += mv[1]; S.layout = "custom"; e.preventDefault(); afterChange("layout"); }
-    else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeNode(sel); }
+    else if (del) { e.preventDefault(); removeNode(sel); }
+  }
+
+  /* ---------- the builder: palettes, building blocks, presets ---------- */
+  function toolClick(key, viaKeyboard) {
+    const t = TOOLS[key];
+    if (!t || !build()) return;
+    if (viaKeyboard) {                         // no click will follow: the item goes to a free default spot and is selected
+      tool = null;
+      let i = -1;
+      if (t.type) {
+        const n = S.truth.elems.length, x = LX / 2 + 45 * ((n % 3) - 1);
+        i = addElem(key, x, (T ? T.ground(x) : 0) + 60 + 25 * (n % 2));
+        if (i >= 0) afterChange("truth.elems");
+      } else { const n0 = nodes.length; addNode(t.node); i = nodes.length > n0 ? nodes.length - 1 : -1; }
+      if (i >= 0) { try { (t.type ? cvL : cvR).focus({ preventScroll: true }); } catch (err) { /* not focusable */ } }
+      syncControls(); renderSel();
+      return;
+    }
+    tool = tool === key ? null : key;
+    if (tool) { sel = -1; selE = -1; }
+    syncControls(); renderSel(); schedule(0);
+  }
+  function clampElem(en, T_) {
+    const tt = T_ || T;
+    en.x = Math.min(LX - 2, Math.max(2, en.x));
+    const g = tt ? tt.ground(en.x) : 0;
+    en.z = en.type === "stag" ? g : Math.min(LZ - 2, Math.max(g + ELEM_H, en.z));
+  }
+  function addElem(key, x, z) {
+    const t = TOOLS[key];
+    if (!t || !t.type || !isFinite(x) || !isFinite(z) || S.truth.elems.length >= MAX_ELEMS) return -1;
+    const en = { type: t.type, x, z, q: t.q, beta: t.beta || 0 };
+    clampElem(en);
+    S.truth.elems.push(en);
+    selE = S.truth.elems.length - 1; sel = -1; loo = null;
+    return selE;
+  }
+  function addNodeAt(kind, x, z) {
+    if (!isFinite(x) || !isFinite(z) || (build() && nodes.length >= MAX_NODES)) return -1;
+    const n = { id: nextId++, kind, x: Math.min(LX - 2, Math.max(2, x)), z: Math.min(LZ - 2, Math.max(0, z)) };
+    if (T) PM.placeNodes(T, [n]);
+    nodes.push(n);
+    sel = nodes.length - 1; selE = -1; S.layout = "custom"; loo = null;
+    return sel;
+  }
+  function removeElem(i) {
+    if (i < 0 || i >= S.truth.elems.length) return;
+    pushUndo();
+    S.truth.elems.splice(i, 1); selE = -1;
+    afterChange("truth.elems"); renderSel();
+  }
+  function clearElems() {
+    if (!build() || !S.truth.elems.length) return;
+    pushUndo();
+    S.truth.elems = []; selE = -1;
+    afterChange("truth.elems"); renderSel();
+  }
+  function undoLast() {
+    if (!undo) return;
+    const u = undo; undo = null;
+    restore(u);
+    afterChange("layout"); renderSel();
+  }
+  function preset(k) {
+    const pr = PRESETS[k];
+    if (!pr || !build()) return;
+    pushUndo();
+    S.truth.terrain = pr.terrain;                          // blocks and nodes stay; compute() puts them back above the new ground
+    tool = null;
+    afterChange("truth.terrain"); renderSel();
+  }
+  const signed = (v, d) => (v > 0 ? "+" : "") + fmt(v, d);
+  function elVals() {                          // the texts next to the sliders of the selected building block
+    const en = S.truth.elems[selE];
+    if (!en) return;
+    const sp = ELEM[en.type], nm = root.querySelector("[data-o=elname]"), q = root.querySelector("[data-o=elq]"), b = root.querySelector("[data-o=elb]");
+    if (nm) nm.textContent = sp.name(en.q);
+    if (q) q.textContent = `${en.type === "dipole" ? fmt(en.q, sp.d) : signed(en.q, sp.d)} ${sp.unit}`;
+    if (b) b.textContent = `${Math.round((en.beta || 0) * 180 / Math.PI)}°`;
+    const nt = root.querySelector("[data-o=elnote]");
+    if (nt) nt.textContent = elemNote(en);
+  }
+  // wind speed without the building blocks at (x, z): what a block "sees" as its oncoming flow
+  const BW = { sig: "", T: null, o: [0, 0, 0] };
+  function baseWind(x, z) {
+    const P = Object.assign({}, S.truth, { elems: [] }), sig = JSON.stringify(P);
+    if (BW.sig !== sig) { BW.sig = sig; BW.T = PM.makeTruth(P, []); }
+    BW.T.at(x, z, BW.o);
+    return Math.hypot(BW.o[1], BW.o[2]);
+  }
+  // one line that ties the selected block to the classic superpositions of the lecture
+  function elemNote(en) {
+    const a = S.truth.core, U = en.type === "stag" ? 0 : baseWind(en.x, en.z), u1 = U.toFixed(1);
+    if (en.type === "stag") return `u = a·x, w = −a·z around its ground point: ${(Math.abs(en.q) * 100).toFixed(1)} m/s at 100 m distance`;
+    if (en.type === "vortex") return `swirl Γ/(2πr): ${(Math.abs(en.q) / (2 * Math.PI * 30)).toFixed(1)} m/s at 30 m, ${en.q > 0 ? "counter-clockwise" : "clockwise"}`;
+    if (U < 0.5 || !en.q) return "";
+    if (en.type === "source") {
+      const r = Math.abs(en.q) / (2 * Math.PI * U), side = en.q > 0 ? "upstream" : "downstream";
+      return r >= 1.3 * a ? `in the ${u1} m/s wind here: stagnation point Q/(2πU) = ${r.toFixed(0)} m ${side}${en.q > 0 ? " (half-body)" : ""}`
+        : `stagnation point Q/(2πU) = ${r.toFixed(0)} m ${side} would lie inside the ${a} m core: lower the wind or the core radius to see it`;
+    }
+    const be = Math.round((en.beta || 0) * 180 / Math.PI), R = Math.sqrt(en.q / (2 * Math.PI * U));
+    const closes = R >= 1.5 * a, r0 = R.toFixed(0);
+    if (Math.abs(be - 180) > 20) return closes ? `axis 180° turns it against the wind: then it acts like a cylinder of radius √(μ/(2πU)) = ${r0} m`
+      : `a cylinder needs the axis at 180° and a radius √(μ/(2πU)), now ${r0} m, well above the ${a} m core`;
+    return closes ? `against the ${u1} m/s wind: like a cylinder of radius √(μ/(2πU)) = ${r0} m`
+      : `cylinder radius √(μ/(2πU)) = ${r0} m is not well above the ${a} m core, so no body closes: lower the wind or the core radius`;
+  }
+  // the line under each field: what the armed tool waits for, or the controls of the selected item, or a hint
+  function renderSel() {
+    if (!build()) return;
+    clearTimeout(flashT);
+    root.classList.toggle("pl-hold", !!tool || sel >= 0 || selE >= 0);
+    const st = $("[data-o=sel-t]"), sm = $("[data-o=sel-m]"), t = tool ? TOOLS[tool] : null, en = S.truth.elems[selE];
+    const more = `<span class="pl-dim">Shift-click places several · Esc cancels</span>`;
+    if (t && t.type) st.innerHTML = `<span class="pl-armed">Click into field 1 to place the ${esc(t.what)}.</span> ${more}`;
+    else if (en) {
+      const sp = ELEM[en.type], lo = en.type === "dipole" ? 0 : -sp.max;
+      st.innerHTML = `<b data-o="elname"></b>
+        <label class="pl-selrng" title="${esc(sp.slider)}"><span>${sp.sym}</span><input type="range" data-elq min="${lo}" max="${sp.max}" step="${sp.step}" value="${en.q}" aria-label="${esc(sp.slider)}"><span class="val" data-o="elq"></span></label>
+        ${en.type === "dipole" ? `<label class="pl-selrng" title="Direction of the jet through the dipole: 0° points to the right, 180° against the wind"><span>axis</span><input type="range" data-elb min="0" max="355" step="5" value="${Math.round((en.beta || 0) * 180 / Math.PI)}" aria-label="Axis angle of the dipole"><span class="val" data-o="elb"></span></label>` : ""}
+        <button type="button" class="btn small" data-act="el-remove">Remove</button>
+        <span class="pl-dim pl-elnote" data-o="elnote"></span>`;
+      elVals();
+    } else st.innerHTML = `<span class="pl-dim">${S.truth.elems.length ? "Click a building block to select it; drag it to move it."
+      : "Choose a building block above, then click into this field to place it."}</span>`;
+    if (t && t.node) sm.innerHTML = `<span class="pl-armed">Click into field 2 to place the ${esc(t.what)}${t.node === "mic" ? ": it stands on the ground below your click" : ""}.</span> ${more}`;
+    else if (nodes[sel]) sm.innerHTML = `<b>Node ${sel + 1} · ${nodes[sel].kind === "mic" ? "microphone" : "drone"}</b> <span class="val" data-o="nodepos"></span>
+        <span class="pl-dim">arrow keys move it</span> <button type="button" class="btn small" data-act="remove">Remove</button>`;
+    else sm.innerHTML = `<span class="pl-dim">${nodes.length < 3 ? "Place at least 3 nodes: the field is reconstructed between them."
+      : "Drag a microphone (▲) or a drone (⊗): the measured field follows. Every pair of nodes exchanges sound."}</span>`;
+    nodePos();
+  }
+  function nodePos() {
+    const el = root.querySelector("[data-o=nodepos]"), n = nodes[sel];
+    if (el && n) el.textContent = `x = ${n.x.toFixed(0)} m, z = ${n.z.toFixed(0)} m`;
+  }
+  function hintFlash(top, msg) {
+    const el = $(top ? "[data-o=sel-t]" : "[data-o=sel-m]");
+    el.innerHTML = `<span class="pl-flash">${esc(msg)}</span>`;
+    clearTimeout(flashT);
+    flashT = setTimeout(() => { if (!dead) renderSel(); }, 1800);
   }
   function addNode(kind) {
+    if (build() && nodes.length >= MAX_NODES) return;
     // put it where it is farthest from all other nodes
     let best = null, bd = -1;
     for (let x = 15; x <= LX - 15; x += 10) for (let z = kind === "mic" ? 0 : 30; z <= (kind === "mic" ? 0 : LZ - 15); z += 10) {
@@ -532,13 +914,14 @@ function Playground(root, expId, opt) {
       if (d > bd) { bd = d; best = [x, zz]; }
     }
     nodes.push({ id: nextId++, kind, x: best[0], z: best[1] });
-    sel = nodes.length - 1; S.layout = "custom";
-    afterChange("layout");
+    sel = nodes.length - 1; selE = -1; S.layout = "custom";
+    afterChange("layout"); renderSel();
   }
   function removeNode(i) {
     if (i < 0 || i >= nodes.length) return;
+    pushUndo();
     nodes.splice(i, 1); sel = -1; S.layout = "custom";
-    afterChange("layout");
+    afterChange("layout"); renderSel();
   }
 
   /* ---------- computation ---------- */
@@ -556,7 +939,12 @@ function Playground(root, expId, opt) {
     const t0 = performance.now();
     if (lv >= 4) {
       const plain = Object.assign({}, S.truth, { ghost: { on: false } });
-      const T0 = PM.makeTruth(plain, []);
+      let T0 = PM.makeTruth(plain, []);
+      if (S.truth.elems.length) {              // a new terrain may have risen above a building block: lift it, then rebuild
+        const before = JSON.stringify(S.truth.elems);
+        S.truth.elems.forEach(en => clampElem(en, T0));
+        if (JSON.stringify(S.truth.elems) !== before) T0 = PM.makeTruth(plain, []);
+      }
       PM.placeNodes(T0, nodes);
       T = S.truth.ghost.on ? PM.makeTruth(S.truth, nodes) : T0;
       hull = PM.convexHull(nodes);
@@ -575,6 +963,45 @@ function Playground(root, expId, opt) {
     const tbl = root.querySelector(".pl-table");
     if (tbl && tbl.open) renderTable();
     if (S.view.fronts !== "off") startFronts();
+    if (build() && !ephemeral) savedBuild = snapshot();
+  }
+
+  /* ---------- streamlines ---------- */
+  function streamlines() {
+    if (SL.sig !== truthSig) { SL.sig = truthSig; SL.t = traceLines(T.at, true); }
+    if (SL.ver !== solVer) { SL.ver = solVer; SL.r = traceLines(PM.modelAt(M.B, sol.m), false); }
+  }
+  // Seeds [x, z, direction, closed loops only]: where air enters the slice (left, right, top edge) and next to the
+  // building blocks. Every line runs with the flow.
+  function traceLines(at, truth) {
+    const F = [0, 0, 0], seeds = [], out = [], a = S.truth.core;
+    const gL = T.ground(0.5), gR = T.ground(LX - 0.5);
+    for (let z = 6.25; z < LZ; z += 12.5) {
+      if (z > gL + 1) { at(0.5, z, F); if (F[1] > 0.05) seeds.push([0.5, z, 1]); }
+      if (z > gR + 1) { at(LX - 0.5, z, F); if (F[1] < -0.05) seeds.push([LX - 0.5, z, 1]); }
+    }
+    for (let x = 20; x < LX; x += 40) { at(x, LZ - 0.5, F); if (-F[2] > 0.05 && -F[2] > 0.25 * Math.hypot(F[1], F[2])) seeds.push([x, LZ - 0.5, 1]); }
+    S.truth.elems.forEach(en => {
+      if (!en.q) return;
+      if (en.type === "source") {              // the air a source feeds in (or a sink takes out) reaches no edge seed
+        if (truth) for (let k = 0; k < 8; k++) { const an = (k + 0.5) * Math.PI / 4; seeds.push([en.x + 0.5 * a * Math.cos(an), en.z + 0.5 * a * Math.sin(an), en.q > 0 ? 1 : -1]); }
+      } else if (en.type === "vortex") [0.8, 1.6, 3, 5].forEach(f => seeds.push([en.x, en.z + f * a, 1, 1]));
+      else if (en.type === "dipole") {
+        const c = Math.cos(en.beta || 0), sn = Math.sin(en.beta || 0);
+        [-2.2, -1, 1, 2.2].forEach(k => seeds.push([en.x - k * 0.8 * a * sn, en.z + k * 0.8 * a * c, 1, 1]));
+      }
+    });
+    seeds.forEach(sd => {
+      if (sd[0] < 0.5 || sd[0] > LX - 0.5 || sd[1] > LZ - 0.5 || sd[1] < T.ground(sd[0]) + 1) return;
+      (sd[2] ? [sd[2]] : [1, -1]).forEach(dir => {
+        const L = PM.streamline(at, sd[0], sd[1], { dir, step: sd[3] ? 2 : 4, ground: T.groundAt, maxLen: 900 });
+        const n = L.length;
+        // seeds beside a vortex or dipole (sd[3]) only add closed loops, the recirculating air that no edge seed reaches
+        if (n < 8 || (sd[3] && !(L[n - 2] === sd[0] && L[n - 1] === sd[1]))) return;
+        if (dir < 0) { const R = []; for (let k = L.length - 2; k >= 0; k -= 2) R.push(L[k], L[k + 1]); out.push(R); } else out.push(L);
+      });
+    });
+    return out;
   }
 
   /* ---------- fronts: the expanding spheres, traced through the true and the reconstructed field ---------- */
@@ -838,17 +1265,32 @@ function Playground(root, expId, opt) {
     }
     // arrows: shared scale from the truth
     const arrows = S.view.arrows === "off" ? null : arrowSet();
-    paint(cvL, { vals: tv, scale: left, grid: { nx: GX, nz: GZ, air: G.air, canvas: off }, arrows: arrows && arrows.t, pal, truth: true });
-    paint(cvR, { vals: rightVals, scale: rightScale, grid: rightGrid, arrows: right === "rec" && arrows ? arrows.r : null, pal, truth: false });
+    const bm = build();
+    if (S.view.lines) streamlines();
+    paint(cvL, { vals: tv, scale: left, grid: { nx: GX, nz: GZ, air: G.air, canvas: off }, arrows: arrows && arrows.t, pal, truth: true, lines: S.view.lines ? SL.t : null });
+    paint(cvR, { vals: rightVals, scale: rightScale, grid: rightGrid, arrows: right === "rec" && arrows ? arrows.r : null, pal, truth: false,
+      lines: S.view.lines && right === "rec" ? SL.r : null });
     const unit = QTY[q].unit;
-    legend($("[data-o=leg-l]"), left, QTY[q].label, unit, arrows);
     const rl = right === "rec" ? QTY[q].label : right === "err" ? (q === "speed" ? "error |U_rec − U_true|" : `error |Δ${q === "vort" ? "ω" : q}|`) : `posterior std of ${q === "speed" ? "U (√(σ_u² + σ_w²))" : q === "vort" ? "ω" : q}`;
-    legend($("[data-o=leg-r]"), rightScale, rl, unit, right === "rec" ? arrows : null);
-    $("[data-o=ttl-r]").textContent = right === "rec" ? "Reconstruction" : right === "err" ? "Error" : "Posterior std (46)";
     const ftxt = S.view.fronts === "all" ? ` · fronts at t = ${(+S.view.ft).toFixed(2)} s` : "";
-    $("[data-o=ttl-r2]").textContent = (right === "std" ? "— how well the data pin the field down" : right === "err" ? "— reconstruction minus truth"
-      : S.data.noise ? "— from the noisy data only" : "— from the data only") + ftxt;
-    $("[data-o=ttl-l]").textContent = `— ${S.data.model === "ray" ? "rays" : "chords"} of all measured pairs${ftxt}`;
+    if (bm) {                                  // builder: one colour scale under both fields, a second one for error and std
+      legend($("[data-o=leg-b1]"), left, (right === "rec" ? "Both fields: " : "Field 1: ") + QTY[q].label, unit, arrows);
+      const l2 = $("[data-o=leg-b2]");
+      l2.hidden = right === "rec";
+      if (right !== "rec") legend(l2, rightScale, "Field 2: " + rl, unit, null);
+      $("[data-o=ttl-l0]").textContent = "1 · Your wind field";
+      $("[data-o=ttl-l]").textContent = "— the truth. Add:";
+      $("[data-o=ttl-r]").textContent = right === "rec" ? "2 · Measured wind field" : right === "err" ? "2 · Error of the measured field" : "2 · Uncertainty of the measured field";
+      $("[data-o=ttl-r2]").textContent = (right === "rec" ? "— what the nodes recover from sound alone" : right === "err" ? "— measured minus true" : "— posterior std (46)") + ". Add:";
+    } else {
+      legend($("[data-o=leg-l]"), left, QTY[q].label, unit, arrows);
+      legend($("[data-o=leg-r]"), rightScale, rl, unit, right === "rec" ? arrows : null);
+      $("[data-o=ttl-l0]").textContent = "Truth";
+      $("[data-o=ttl-r]").textContent = right === "rec" ? "Reconstruction" : right === "err" ? "Error" : "Posterior std (46)";
+      $("[data-o=ttl-r2]").textContent = (right === "std" ? "— how well the data pin the field down" : right === "err" ? "— reconstruction minus truth"
+        : S.data.noise ? "— from the noisy data only" : "— from the data only") + ftxt;
+      $("[data-o=ttl-l]").textContent = `— ${S.data.model === "ray" ? "rays" : "chords"} of all measured pairs${ftxt}`;
+    }
     const fk = $("[data-o=fkey]"), fon = S.view.fronts !== "off";
     fk.hidden = !fon;
     if (fon) {
@@ -861,13 +1303,16 @@ function Playground(root, expId, opt) {
     const tk = $("[data-o=tkey]"), tt = S.truth;
     tk.hidden = tt.terrain !== "step";
     if (tt.terrain === "step") {
-      tk.textContent = `Plateau step: the lower plateau lies ${tt.stepBase} m above sea level (z = 0 in the picture). The slope runs from ${T.tr.x1.toFixed(0)} to ${T.tr.x2.toFixed(0)} m along the ground. `
-        + `The upper plateau levels off toward ${tt.stepBase + tt.stepH} m above sea level (z = ${tt.stepH} m); at the right edge it has reached z = ${T.ground(LX).toFixed(1)} m, because a potential flow approaches its upper level only gradually.`;
+      tk.textContent = `Plateau step: the ground is the dividing streamline of the wind plus a sheet of sources between x = ${T.tr.x1.toFixed(0)} and ${T.tr.x2.toFixed(0)} m (a half-body). `
+        + `It is exactly level upstream of the sheet, has risen to z = ${T.ground(T.tr.x2).toFixed(1)} m at its end and to ${T.ground(LX).toFixed(1)} m at the right edge; the full height H = ${tt.stepH} m is reached only far downstream (the missing height falls off like 1/x).`
+        + (bm ? "" : ` z = 0 is the lower plateau, ${tt.stepBase} m above sea level; that number only shifts the labels.`);
     }
     drawMetrics();
+    drawScore();
     drawLoo();
     readout();
     nodeInfo();
+    nodePos();
   }
   function scaleFor(q, lo, hi) {
     if (!isFinite(lo)) { lo = 0; hi = 1; }
@@ -919,21 +1364,25 @@ function Playground(root, expId, opt) {
     ctx.lineTo(g.ml + g.pw, g.mt + g.ph + 2); ctx.lineTo(g.ml, g.mt + g.ph + 2); ctx.closePath();
     ctx.fillStyle = P.pal.panel2; ctx.fill();
     ctx.strokeStyle = P.pal.muted; ctx.lineWidth = 1.5; ctx.stroke();
-    // hull
-    if (hull.length >= 3) {
+    // hull (builder: in field 2 only, where the nodes live)
+    const bm = build();
+    if (!(bm && P.truth) && hull.length >= 3) {
       ctx.beginPath(); hull.forEach((h, i) => { const p = toPx(g, h[0], h[1]); i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }); ctx.closePath();
       ctx.setLineDash([5, 4]); halo(ctx, P.pal, 1); ctx.setLineDash([]);
     }
-    if (P.truth && S.view.rays) drawRays(ctx, g, P.pal);
+    if (P.lines) drawLines(ctx, g, P.lines, P.pal);
+    if ((bm ? !P.truth : P.truth) && S.view.rays) drawRays(ctx, g, P.pal);
     if (P.arrows) drawArrows(ctx, g, P.arrows, P.pal);
-    if (P.truth) drawHandles(ctx, g, P.pal);
-    drawNodes(ctx, g, P.pal);
+    if (P.truth && !bm) drawHandles(ctx, g, P.pal);
+    if (P.truth && bm) S.truth.elems.forEach((en, i) => drawElem(ctx, g, P.pal, en, i === selE, 1));
+    drawNodes(ctx, g, P.pal, bm && P.truth);
+    if (bm && tool && hover && hover.cv === cv && !!TOOLS[tool].type === !!P.truth) drawGhost(ctx, g, P.pal);
     ctx.restore();
     // frame and ticks
     ctx.strokeStyle = P.pal.muted; ctx.lineWidth = 1; ctx.strokeRect(g.ml + 0.5, g.mt + 0.5, g.pw - 1, g.ph - 1);
     ctx.fillStyle = P.pal.muted; ctx.font = "11px system-ui,-apple-system,'Segoe UI',sans-serif";
     ctx.textAlign = "center"; ctx.textBaseline = "top";
-    for (let x = 0; x <= LX; x += 100) ctx.fillText(x === LX ? `${x} m` : String(x), Math.min(g.ml + x * g.sx, g.W - 18), g.mt + g.ph + 5);
+    if (g.mb >= 16) for (let x = 0; x <= LX; x += 100) ctx.fillText(x === LX ? `${x} m` : String(x), Math.min(g.ml + x * g.sx, g.W - 18), g.mt + g.ph + 5);
     ctx.textAlign = "right"; ctx.textBaseline = "middle";
     for (let z = 0; z <= LZ; z += 100) ctx.fillText(String(z), g.ml - 5, g.mt + (LZ - z) * g.sx);
     ctx.save(); ctx.translate(10, g.mt + g.ph / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillText("z (m)", 0, 0); ctx.restore();
@@ -980,7 +1429,73 @@ function Playground(root, expId, opt) {
       ctx.stroke();
     });
   }
-  function drawNodes(ctx, g, pal) {
+  function arrowHead(ctx, x, y, an, h) {       // adds an open arrowhead at (x, y) that points along the screen angle an
+    ctx.moveTo(x - h * Math.cos(an - 0.5), y - h * Math.sin(an - 0.5)); ctx.lineTo(x, y); ctx.lineTo(x - h * Math.cos(an + 0.5), y - h * Math.sin(an + 0.5));
+  }
+  function drawLines(ctx, g, list, pal) {      // streamlines, with arrowheads about every 110 m
+    ctx.lineJoin = "round"; ctx.lineCap = "round";
+    ctx.beginPath();
+    list.forEach(L => {
+      for (let k = 0; k < L.length; k += 2) { const q = toPx(g, L[k], L[k + 1]); k ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); }
+      for (let i = 14; i < L.length / 2 - 2; i += 28) {
+        const a = toPx(g, L[2 * i], L[2 * i + 1]), b = toPx(g, L[2 * i + 2], L[2 * i + 3]);
+        arrowHead(ctx, b[0], b[1], Math.atan2(b[1] - a[1], b[0] - a[0]), 5);
+      }
+    });
+    halo(ctx, pal, 1);
+  }
+  // one building block: a disc with its sign (source/sink), its sense of rotation (vortex), its axis (dipole) or ⊥ (stagnation flow)
+  function drawElem(ctx, g, pal, en, selected, alpha) {
+    const q = elemPx(g, en), x = q[0], y = q[1], r = 9;
+    ctx.save();
+    ctx.globalAlpha = alpha; ctx.lineCap = "round"; ctx.lineJoin = "round";
+    if (selected) {
+      if (en.type !== "stag") { ctx.beginPath(); ctx.arc(x, y, S.truth.core * g.sx, 0, 2 * Math.PI); ctx.setLineDash([2, 4]); halo(ctx, pal, 1); ctx.setLineDash([]); }
+      ctx.beginPath(); ctx.arc(x, y, r + 4.5, 0, 2 * Math.PI); ctx.strokeStyle = pal.accent; ctx.lineWidth = 2.5; ctx.stroke();
+    }
+    if (en.type === "stag") { ctx.beginPath(); ctx.moveTo(x, y + r); ctx.lineTo(x, y + 11); ctx.strokeStyle = pal.ink; ctx.lineWidth = 1.6; ctx.stroke(); }
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.fillStyle = pal.panel; ctx.fill(); ctx.strokeStyle = pal.ink; ctx.lineWidth = 1.8; ctx.stroke();
+    ctx.beginPath();
+    if (en.type === "source") { ctx.moveTo(x - 4.5, y); ctx.lineTo(x + 4.5, y); if (en.q >= 0) { ctx.moveTo(x, y - 4.5); ctx.lineTo(x, y + 4.5); } }
+    else if (en.type === "vortex") {           // screen angles grow clockwise; z points up, so counter-clockwise looks counter-clockwise
+      const ccw = en.q >= 0, a0 = (ccw ? 0.25 : 0.75) * Math.PI, a1 = (ccw ? -1.25 : 2.25) * Math.PI;
+      ctx.arc(x, y, 4.8, a0, a1, ccw);
+      arrowHead(ctx, x + 4.8 * Math.cos(a1), y + 4.8 * Math.sin(a1), ccw ? a1 - Math.PI / 2 : a1 + Math.PI / 2, 4);
+    } else if (en.type === "dipole") {
+      const c = Math.cos(en.beta || 0), sn = -Math.sin(en.beta || 0);
+      ctx.moveTo(x - 5.5 * c, y - 5.5 * sn); ctx.lineTo(x + 5.5 * c, y + 5.5 * sn);
+      arrowHead(ctx, x + 5.5 * c, y + 5.5 * sn, Math.atan2(sn, c), 4.5);
+    } else {                                   // stagnation flow: down and apart (a > 0), or together and up (a < 0)
+      const up = en.q < 0;
+      ctx.moveTo(x, y - 5); ctx.lineTo(x, y + 3.5); ctx.moveTo(x - 5.5, y + 3.5); ctx.lineTo(x + 5.5, y + 3.5);
+      arrowHead(ctx, x, up ? y - 5 : y + 3.5, up ? -Math.PI / 2 : Math.PI / 2, 3.5);
+    }
+    ctx.strokeStyle = pal.ink; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.restore();
+  }
+  function drawGhost(ctx, g, pal) {            // what the armed tool would place under the pointer
+    const t = TOOLS[tool];
+    if (t.type) { const en = { type: t.type, x: hover.x, z: hover.z, q: t.q, beta: t.beta || 0 }; clampElem(en); drawElem(ctx, g, pal, en, false, 0.6); return; }
+    const n = { kind: t.node, x: hover.x, z: hover.z };
+    PM.placeNodes(T, [n]);
+    const q = toPx(g, n.x, n.z);
+    ctx.save(); ctx.globalAlpha = 0.6; ctx.beginPath();
+    if (n.kind === "mic") { ctx.moveTo(q[0], q[1] - 7); ctx.lineTo(q[0] + 6.5, q[1] + 4.5); ctx.lineTo(q[0] - 6.5, q[1] + 4.5); ctx.closePath(); }
+    else ctx.arc(q[0], q[1], 6, 0, 2 * Math.PI);
+    ctx.fillStyle = pal.panel; ctx.fill(); ctx.strokeStyle = pal.ink; ctx.lineWidth = 2; ctx.stroke();
+    ctx.restore();
+  }
+  function drawNodes(ctx, g, pal, faint) {
+    if (faint) {                               // builder, field 1: only a reminder of where the nodes of field 2 are
+      nodes.forEach(n => {
+        const q = toPx(g, n.x, n.z);
+        ctx.beginPath();
+        if (n.kind === "mic") { ctx.moveTo(q[0], q[1] - 4.5); ctx.lineTo(q[0] + 4, q[1] + 3); ctx.lineTo(q[0] - 4, q[1] + 3); ctx.closePath(); }
+        else ctx.arc(q[0], q[1], 3.5, 0, 2 * Math.PI);
+        ctx.globalAlpha = 0.8; ctx.fillStyle = pal.panel; ctx.fill(); ctx.strokeStyle = pal.muted; ctx.lineWidth = 1.2; ctx.stroke(); ctx.globalAlpha = 1;
+      });
+      return;
+    }
     ctx.font = "bold 11px system-ui,-apple-system,'Segoe UI',sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
     nodes.forEach((n, i) => {
       const p = toPx(g, n.x, n.z);
@@ -1005,7 +1520,52 @@ function Playground(root, expId, opt) {
       <div class="pl-ticks"><span>${fmt(ticks[0], d)}</span><span>${fmt(ticks[1], d)}</span><span>${fmt(ticks[2], d)}</span></div>
       <div class="pl-lab">${esc(label)} (${esc(unit)})${sc.kind === "div" ? " · blue negative, red positive" : ""} ${arrowTxt}</div>`;
   }
+  // the builder's score: how much of the wind's structure the measured field recovers inside the hull of the nodes
+  function drawScore() {
+    const el = root.querySelector("[data-o=score]");
+    if (!el || !build() || !metrics) return;
+    const m = metrics, x2 = sol.nData ? sol.chi2 / sol.nData : NaN;
+    let label = "Recovered inside the hull", big, small, cls = "", sc = -1;
+    if (nodes.length < 3 || !m.nH) { big = "—"; small = "Place at least 3 nodes that span an area: the score compares the two fields inside their hull (dashed outline)."; }
+    else if (!(m.vU > 0.1)) {
+      label = "Wind error inside the hull"; big = `${m.eU.toFixed(2)} m/s`;
+      small = "The wind hardly varies inside the hull, so there is no structure to recover yet: add a building block or switch on the boundary layer.";
+    } else {
+      sc = Math.max(0, Math.min(100, 100 * (1 - m.eU / m.vU)));
+      big = `${sc.toFixed(0)} %`; cls = sc >= 80 ? " good" : sc < 50 ? " warn" : "";
+      small = `error ${m.eU.toFixed(2)} m/s of ${m.vU.toFixed(2)} m/s variation`;
+    }
+    const lost = [m.noray ? `${m.noray} without a direct ray` : "", m.blocked ? `${m.blocked} blocked by the ground` : ""].filter(Boolean).join(", ");
+    const notes = [`${m.ok} of ${pairs.length} node pairs measured${lost ? ` (${lost})` : ""} · χ²/N<sub>d</sub> = ${isFinite(x2) ? x2.toFixed(2) : "—"}`];
+    if (S.truth.elems.some(en => en.type === "source" && en.q)) notes.push("A source or sink adds or removes air in this slice. The reconstruction assumes a wind without sources (∇·U = 0) and cannot contain that part.");
+    el.className = "pl-score" + cls;
+    el.title = "100 % × (1 − RMS of |U_measured − U_true| / RMS of |U_true − its mean|), both taken inside the convex hull of the nodes";
+    el.innerHTML = `<div class="pl-sc1"><span>${label}</span><b>${big}</b></div><div class="pl-sc2"><span>${small}</span>${notes.map(t => `<span>${t}</span>`).join("")}</div>`;
+    drawMissions(sc < 0 ? -1 : Math.round(sc));             // the missions count the number that is shown
+  }
+  // a dipole within 20° of "against the wind" whose cylinder radius sqrt(mu/(2 pi U)) is at least 1.5 core radii
+  function closesBody(en) {
+    if (en.type !== "dipole" || !en.q) return false;
+    const be = Math.round((en.beta || 0) * 180 / Math.PI), U = baseWind(en.x, en.z);
+    return Math.abs(be - 180) <= 20 && U >= 0.5 && Math.sqrt(en.q / (2 * Math.PI * U)) >= 1.5 * S.truth.core;
+  }
+  let missNow = [], missSig = "";
+  function drawMissions(sc) {
+    const el = root.querySelector("[data-o=miss]");
+    if (!el) return;
+    const blocks = S.truth.elems.filter(e => e.q), c = { sc, blocks, terrain: S.truth.terrain, cyl: blocks.some(closesBody) };
+    missNow = MISSIONS.map(m => !!m.ok(c));
+    if (!ephemeral) missNow.forEach((v, i) => { if (v) missionDone[MISSIONS[i].id] = true; });
+    const done = MISSIONS.map((m, i) => ephemeral ? missNow[i] : !!missionDone[m.id]), sig = done.join();
+    if (sig === missSig) return;
+    missSig = sig;
+    const next = MISSIONS.find((m, i) => !done[i]), n = done.filter(Boolean).length;
+    el.innerHTML = `<div class="pl-mh"><span>Missions</span><b>${n} of ${MISSIONS.length}</b></div><ul>${MISSIONS.map((m, i) =>
+      `<li class="${done[i] ? "done" : ""}"><i aria-hidden="true">${done[i] ? "✓" : "○"}</i><span><b>${esc(m.name)}:</b> ${esc(m.text)}${done[i] ? " (done)" : ""}</span></li>`).join("")}</ul>
+      <p class="pl-mhint">${next ? `<b>Hint for “${esc(next.name)}”:</b> ${esc(next.hint)}` : "All four done. Now build something of your own."}</p>`;
+  }
   function drawMetrics() {
+    if (compact && build()) { $("[data-o=metrics]").innerHTML = ""; return; }   // home page: the score card replaces the chips
     const m = metrics, nd = sol.nData, nm = M.B.n, x2 = nd ? sol.chi2 / nd : NaN;
     const chip = (k, v, t) => `<div class="pl-stat" title="${esc(t)}"><span>${k}</span><b>${v}</b></div>`;
     const x2cls = !isFinite(x2) || !S.data.noise ? "" : x2 > 2 ? " warn" : x2 < 0.5 ? " low" : " good";

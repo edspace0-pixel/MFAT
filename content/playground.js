@@ -1,12 +1,76 @@
 /* Text of the 2D tomography playground (#/play). The interactive part is js/play_ui.js (numerics: js/play_model.js).
-   Sections: data-part="lead" | "how" | "limits", and one data-exp="eN" per guided experiment (its scene is defined in
-   js/play_ui.js under the same id). Same rules as every content file: AUTHORING.md. */
+   Sections: data-part="lead" | "how" | "limits", one data-exp="build" for the flow builder and one data-exp="eN" per
+   guided experiment (the scenes are defined in js/play_ui.js under the same ids). Same rules as every content file: AUTHORING.md. */
 MFAT.addPage("play", String.raw`
 <section data-part="lead">
-<p>A vertical slice through the scheme, 400 m long and 200 m high (\(x\) along the ground, \(z\) up). Choose a true wind
-and sound-speed field, place microphones on 2 m masts and drones, and the page computes what every node pair measures,
-adds noise and runs the linear inversion of <a href="#/p/7">Part 7</a>. It all runs live in your browser: drag a node and
-the reconstruction follows. Start with an experiment, or change anything below the panels.</p>
+<p>A vertical slice through the scheme, 400 m long and 200 m high (\(x\) along the ground, \(z\) up). You set the true
+wind and place microphones (on 2 m masts) and drones. The page computes what every pair of nodes measures, adds noise
+and runs the linear inversion of <a href="#/p/7">Part 7</a>, live in your browser. Build your own wind field first, or
+take one of the eight guided experiments.</p>
+</section>
+
+<section data-exp="build" data-title="Build your own wind field" data-short="Build a field">
+<p class="goal">Field 1 is the true wind: a boundary-layer wind from the left plus every building block you place.
+Field 2 is what the microphones and drones recover of it from sound alone. The score is the share of the wind's
+variation, inside the dashed hull of the nodes, that field 2 gets right.</p>
+<ul>
+<li><b>Build:</b> click a building block above field 1, then click into the field. Drag it, set its strength in the
+line below the field, remove it again. The blocks are the entries of the table of potential flows from an
+aerodynamics lecture: source and sink, vortex, dipole, stagnation flow. The wind slider is its parallel flow.</li>
+<li><b>Measure:</b> add microphones and drones to field 2 in the same way, or drag the ones that are there.</li>
+<li><b>Missions:</b> four goals stand beside the fields. The page ticks them off by itself.</li>
+</ul>
+<details class="x"><summary>What sound recovers, block by block</summary><div class="xb">
+<p>Each number is for the scene at the start plus one block in the middle of the field.</p>
+<ul>
+<li><b>No block: 84 %.</b> Only the wind profile is there, \(u\propto(z+2\,\mathrm m)^{0.2}\) with 8 m/s at 100 m.
+Three of the 21 pairs are missing: the pairs between two masts. Close to the ground the wind grows quickly with
+height. Sound that travels against it is bent upward, away from the ground, and no direct ray reaches the other mast.
+This is a shadow zone, as in <a href="#/play/e4">experiment 4</a>. Drones at low height fill the gap.</li>
+<li><b>Stagnation flow</b> (\(a = 0.01\ \mathrm{s^{-1}}\)): 88 %. Its wind is linear in \(x\) and \(z\). Such a field
+costs the prior nothing (<a href="#/eq/47">(47)</a>), and every pair measures it without error
+(<a href="#/eq/33">(33)</a>).</li>
+<li><b>Vortex</b> (\(\Gamma = 400\ \mathrm{m^2/s}\)): 57 %. Its swirl is concentrated in a core of 15 m, finer than
+the mesh of sound paths. More nodes around it raise the score, and so does a larger core radius.</li>
+<li><b>Dipole</b> (\(\mu = 3000\ \mathrm{m^3/s}\)): 77 %. At \(8000\ \mathrm{m^3/s}\) it is 58 %, for the same reason
+as the vortex.</li>
+<li><b>Source</b> (\(Q = 400\ \mathrm{m^2/s}\)): 36 %, and no layout of nodes repairs it. A source adds air inside the
+slice. The reconstruction is built from a stream function, \(u=\partial_z\psi\), \(w=-\partial_x\psi\)
+(the 2D form of <a href="#/eq/43">(43)</a>). Such a wind has \(\nabla\cdot\mathbf U=0\) everywhere, so it cannot
+contain a source. In a real wind, air can enter a slice from the side. This 2D model has no such way out.</li>
+</ul>
+</div></details>
+<details class="x"><summary>The classic superpositions</summary><div class="xb">
+<p>Set <i>Profile</i> to <i>Uniform</i> and the core radius to 8 m. Then the pictures of the lecture appear in field 1:</p>
+<ul>
+<li><b>Half-body:</b> one source in the wind. The stagnation point lies \(Q/(2\pi U)\) upstream of it: 20 m for
+\(Q = 1000\ \mathrm{m^2/s}\) and 8 m/s.</li>
+<li><b>Rankine oval:</b> a source and, downstream of it, a sink of the same strength.</li>
+<li><b>Cylinder:</b> a dipole with its axis at 180°, against the wind. The closed streamline is a circle of radius
+\(\sqrt{\mu/(2\pi U)}\): 18 m for \(\mu = 8000\ \mathrm{m^3/s}\) and 4 m/s. On top of it the wind is about twice the
+oncoming one.</li>
+<li><b>Cylinder with lift:</b> add a clockwise vortex at the same place. Both stagnation points move to the lower
+side.</li>
+</ul>
+<p>The line below field 1 gives these lengths for the selected block. Such bodies score 10 % or less: they are
+smaller than the gaps between the sound paths.</p>
+</div></details>
+<details class="x"><summary>Terrain, mirror images, and what is not a potential flow</summary><div class="xb">
+<ul>
+<li><b>The terrain is made of the same blocks.</b> The hill is the wind plus one dipole buried below the ground. The
+plateau step is the wind plus a row of sources along the base of the slope. In both, the ground is the streamline
+that separates the wind from the air of the buried blocks.</li>
+<li><b>Mirror images.</b> Every block has a mirror image below the ground, so that no block blows through the ground.
+On the hill and the step, blocks and images are bent with the terrain flow by a conformal map
+(<i>How it works</i>, 1).</li>
+<li><b>Core.</b> A point singularity has infinite speed at its centre. Here each block is spread over a core
+(radius 15 m unless you change it). From about three core radii outward it is the singularity of the table.</li>
+<li><b>Not a potential flow:</b> the boundary-layer profile. It carries vorticity. The blocks are laid over it. The
+result has no flow through the ground and, sources apart, no divergence, but it does not solve the equations of
+motion.</li>
+</ul>
+</div></details>
+<p class="links">Theory: <a href="#/p/6">Part 6: what the data can see</a> · <a href="#/p/7">Part 7: linear inversion</a></p>
 </section>
 
 <section data-exp="e1" data-title="Reciprocal pairs: wind and sound speed" data-short="Reciprocal pairs">
@@ -142,21 +206,26 @@ between the nodes halves, from about 0.05 to 0.03 m.</li>
 
 <section data-exp="e8" data-title="Plateau, slope, plateau" data-short="Plateau step">
 <p class="goal">Wind arrives over a low plateau, climbs a slope and continues over a plateau 40 m higher (set here to
-500 m and 540 m above sea level, with a 120 m long slope of about 18°). The air slows to about 3.4 m/s at the foot of
-the slope, rises along it with up to 1.6 m/s of vertical wind, and is fastest at the crest, 6.8 m/s.</p>
+500 m and 540 m above sea level; the slope is 120 m long and rises at 15° on average). Two metres above the ground the
+air slows from 5.5 m/s to 3.5 m/s at the foot of the slope and is fastest at the crest, 6.9 m/s. Along the slope it
+rises with up to 1.7 m/s of vertical wind.</p>
 <ul>
 <li><b>Look for:</b> the arrows show the wind minus its mean. They point backward at the foot, upward along the slope
-and forward over the crest. Five mast pairs cannot see each other (red, dashed): the slope hides the upper plateau
-from the masts below. The three drones see every node.</li>
-<li><b>Look for:</b> the wind error inside the hull is about 0.13 m/s, out of a variation of 0.6 m/s. Set
+and forward over the crest. Six mast pairs cannot see each other (red, dashed): the crest hides masts 4 and 5 on the
+upper plateau from masts 1 to 3 below. The three drones see every node.</li>
+<li><b>Look for:</b> the wind error inside the hull is about 0.15 m/s, out of a variation of 0.6 m/s. Set
 <i>Colour</i> to the vertical wind \(w\) to see how well the updraught over the slope comes back.</li>
-<li><b>Try:</b> untick <i>Front directions</i> and <i>Local slowness</i>. With travel times alone the error doubles to
+<li><b>Try:</b> untick <i>Front directions</i> and <i>Local slowness</i>. With travel times alone the error grows to
 about 0.25 m/s. Tick them again, then tick <i>Impermeable ground</i>: the error falls to about 0.10 m/s. The slope
 forces the air upward, and this prior knows where the slope is.</li>
-<li><b>Try:</b> change <i>Step height</i> and <i>Slope length</i>. A steeper step hides more pairs. With
-<i>Profile: Shear</i>, two more pairs lose their direct ray to refraction.</li>
-<li><b>Note:</b> the upper plateau is not perfectly level. It reaches 32 m at the end of the slope and 38 m at the
-right edge. This wind is an exact potential flow, and such a flow settles to its upper level only gradually.</li>
+<li><b>Try:</b> set <i>Slope length</i> to 240 m. The crest is now so flat that mast 4 comes into view from below, and
+only the three pairs with mast 5 stay hidden.</li>
+<li><b>Try:</b> set <i>Profile</i> to <i>Boundary layer</i>. The wind now varies almost twice as much. Its profile is
+steepest right at the ground, steeper than the smooth splines can follow: the error rises to about 0.27 m/s and
+\(\chi^2/N_d\) to 1.4.</li>
+<li><b>Note:</b> the upper plateau is not level. It reaches 32 m at the end of the slope and 38 m at the right edge.
+The ground of this scene is the dividing streamline of the wind plus a row of sources. Such a body approaches its
+final height only slowly, like \(1/x\).</li>
 </ul>
 <p class="links">Theory: <a href="#/p/6/6.2">6.2 blind spot</a> · <a href="#/p/6/6.3">6.3 geometric limits</a> ·
 <a href="#/p/4/4.3">4.3 directions</a> · <a href="#/r/open">open questions: complex terrain</a></p>
@@ -175,14 +244,35 @@ the slope, between \(x_1\) and \(x_2\),
 \[ \eta(x,z) = z + \frac{s}{\pi}\Big[F(x - x_1, z) - F(x - x_2, z)\Big] - H,
 \qquad F(u,z) = u\,\operatorname{atan2}(z,u) + z\ln\sqrt{u^2 + z^2},
 \qquad s = \frac{H}{x_2 - x_1}. \]
-Here \(\eta = 0\) is exactly flat upstream of the slope, climbs with a mean slope \(s\), and approaches the upper
-level \(H\) like \(1/x\). Far upstream \(\eta \to z\) and far downstream \(\eta \to z - H\): the height above the
-local ground.</p>
+Here \(\eta = 0\) is exactly flat upstream of the slope and climbs between \(x_1\) and \(x_2\), a little less
+steeply than \(s\): with \(H = 40\) m and a 120 m slope it gains 32 m there, 15° on average. Behind the slope it
+approaches the upper level \(H\) like \(1/x\). Far upstream \(\eta \to z\) and far downstream \(\eta \to z - H\): the
+height above the local ground.</p>
 <ul>
-<li><b>Mean wind:</b> \(\psi = U_0\,\eta\) (uniform: over the hill a potential flow) or a power-law shear profile
-\(u \propto \big((\eta + 2\,\mathrm m)/102\,\mathrm m\big)^{\alpha}\), with \(U_0\) the speed at \(\eta = 100\) m.</li>
-<li><b>Eddy:</b> a Gaussian \(\psi\) with peak swirl \(V\) at radius \(R\), minus its mirror image below the ground
-(positive \(V\): counter-clockwise as drawn).</li>
+<li><b>Mean wind:</b> \(\psi = U_0\,\eta\) (uniform: a potential flow over the hill and the step) or a boundary-layer
+profile, the power law \(u \propto \big((\eta + 2\,\mathrm m)/102\,\mathrm m\big)^{\alpha}\), with \(U_0\) the speed at
+\(\eta = 100\) m.</li>
+<li><b>Building blocks</b> (the builder): each \(\eta\) above is the imaginary part of a complex potential per unit
+speed, \(F_t(Z) = \phi_t + \mathrm i\,\eta\) with \(Z = x + \mathrm iz\):
+\[ F_t = Z \ \ (\text{flat}),\qquad F_t = Z + \frac{H a}{Z - (x_c - \mathrm ia)} \ \ (\text{hill}),\qquad
+F_t = Z + \frac{s}{\pi}\Big[(Z - x_1)\ln(Z - x_1) - (Z - x_2)\ln(Z - x_2)\Big] - \mathrm iH \ \ (\text{step}). \]
+\(W = F_t(Z)\) maps the air onto the upper half plane, in which the ground is the straight line \(\eta = 0\). A block
+at \(Z_k\) is placed at \(W_k = F_t(Z_k)\) in that plane, with the potentials of the table:
+\[ \frac{Q}{2\pi}\ln(W - W_k)\ \ (\text{source, sink}),\qquad -\mathrm i\,\frac{\Gamma}{2\pi}\ln(W - W_k)\ \ (\text{vortex}),\qquad
+-\frac{\mu\,e^{\mathrm i\beta}F_t'(Z_k)}{2\pi}\,\frac{1}{W - W_k}\ \ (\text{dipole}),\qquad \frac a2\,(W - \phi_0)^2\ \ (\text{stagnation flow}). \]
+Each block gets a mirror image at \(\overline{W_k}\), which keeps \(\eta = 0\) a streamline: a source is mirrored by a
+source, a vortex by a vortex that turns the other way. The stagnation flow is centred on the ground (\(\phi_0\) real)
+and needs no image. The wind in the picture is \(u - \mathrm iw = (\mathrm dF/\mathrm dW)\,F_t'(Z)\). Sources and
+vortices keep their strength under the map; the dipole moment is multiplied by \(F_t'(Z_k)\), as written above.
+Signs: \(\Gamma > 0\) turns counter-clockwise, and \(\beta\) is the direction of the jet through the dipole
+(\(\beta = 0\): to the right, the dipole of the table).</li>
+<li><b>Core of a block:</b> the factor \(1/r^2\) of each singularity is replaced by
+\(\big(1 - e^{-r^2/a_W^2}\big)/r^2\), the profile of a Lamb–Oseen vortex. It is finite at the centre and equal to
+\(1/r^2\) from about three core radii outward. In the \(W\) plane the core radius is \(a_W = a\,|F_t'(Z_k)|\), which is
+\(a\) metres in the picture. At the foot of the step \(F_t' \to 0\); there \(a_W\) is not allowed to fall below
+\(0.75\,a\), or the block's wind would grow without bound.</li>
+<li><b>Eddy</b> (guided experiments): a Gaussian \(\psi\) with peak swirl \(V\) at radius \(R\), minus its mirror image
+below the ground (positive \(V\): counter-clockwise as drawn).</li>
 <li><b>Checkerboard:</b> \(\psi = A\sin(\pi x/\ell)\sin(\pi\eta/\ell)\), cells of size \(\ell\).</li>
 <li><b>Ghost:</b> \(\mathbf U = \nabla\phi\) with \(\phi = \operatorname{Re} f\), \(f(\zeta) = e^{i\beta}\prod_k(\zeta - \zeta_k)^2\),
 \(\zeta = x + iz\), \(\zeta_k\) the nodes. Harmonic, so divergence-free; \(f\) and \(f'\) vanish at every node.
@@ -261,7 +351,13 @@ Its receiver part is \((\tau_{\mathrm{rec}} - \tau_{\mathrm{true}})\,c_0\) from 
 field, to machine precision;</li>
 <li>a linear field gives zero roughness; the hill flow is tangent to the ground and divergence-free;</li>
 <li>the plateau step: the ground is a streamline (to about \(10^{-13}\) m), exactly flat upstream, and the wind over
-it is tangent to the ground, divergence-free and curl-free;</li>
+it is tangent to the ground, divergence-free and curl-free; the wind equals a direct sum over 4000 point sources
+along the base of the slope (to about \(10^{-7}\) m/s);</li>
+<li>the building blocks: their wind agrees with a second, independent implementation in complex arithmetic
+(330 values on the three terrains, to about \(10^{-13}\) m/s) and, on flat ground, with the formulas of the table
+plus mirror image; no block blows through the ground on any terrain; vortex, dipole and stagnation flow are
+divergence-free also inside their cores; the flux out of a source is \(Q\) and the circulation of a vortex
+\(\Gamma\);</li>
 <li>the ghost changes no datum of the linear model (\(D\) to about \(10^{-14}\) m/s, directions and local slowness to
 about \(10^{-10}\));</li>
 <li>leave-pair-out by the Woodbury formula equals refitting without the pair;</li>
@@ -283,6 +379,9 @@ rays runs into the ground; the latter is a refractive shadow zone. Ground reflec
 which would still carry some sound there, are not modelled.</li>
 <li><b>Steady truth.</b> The noise stands for the random error of the window means (<a href="#/p/5">Part 5</a>); there is
 no turbulence and no averaging bias (<a href="#/eq/36">(36)</a>, <a href="#/eq/37">(37)</a>).</li>
+<li><b>The builder is kinematics only.</b> Its blocks are potential flows laid over the chosen wind profile. The sum
+has no flow through the ground and, sources apart, no divergence, but it does not obey the equations of motion: a real
+vortex would drift with the wind, and a real boundary layer would separate behind a body.</li>
 <li><b>Perfect nodes.</b> Positions, clocks and array orientations are exact; see
 <a href="#/r/open">Open questions</a> for what this hides.</li>
 </ul>

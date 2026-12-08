@@ -18,6 +18,16 @@ named theorems behind it.
 | Language & style | English. Priority 1: every substep explained (complete derivation chains, every theorem named and linked). Priority 2: as short as possible (visible text short, detail in expandable blocks). Brief connections to topics the reader knows. |
 | Defaults | Same look as the Analysis 2 site (light/dark), KaTeX bundled offline, equation numbers identical to the PDF, **no progress checkmarks**, every deviation from the PDF marked "≠ PDF", the student's worked examples reused, every unit checked by an adversarial maths verifier. |
 
+**Decisions of 2026-12-08** (the user's requests of that day; the table above still holds where it is not replaced here)
+
+| Question | Decision |
+|---|---|
+| Screen use | **Full width.** The site outline is a fixed sidebar on the left, the content fills the rest of the window. Above 2600 px window width the whole interface scales up (root font size), so a very large screen shows the same layout larger instead of small text between empty margins. |
+| Home page | Order: what it is → **play with it** → how it hangs together (logic map) → read it → look things up. The playground sits at the top of the home page in a compact version. |
+| Playground default | The **flow builder**. Field 1 on top is the true wind: an atmospheric boundary-layer wind from the left, plus the building blocks of potential theory (source, sink, vortex, dipole, stagnation flow), each placed with "click the button, then click into the field". Field 2 below is the measured field; microphones and drones are placed there the same way. Terrain presets: Flat, Plateau step, Hill. |
+| Guided experiments | The eight experiments stay as they are (two panels side by side) and are reached through the chips and the sidebar. Experiment 8 is the plateau – slope – plateau terrain the user asked for. |
+| Game elements | A score (share of the wind's variation inside the hull that is recovered) and four missions that the page ticks off by itself. No points, no timers. |
+
 ## 2. Architecture
 
 ```
@@ -27,17 +37,22 @@ mfat_website/
   js/core.js            registry → parser for the content tags → renderers → router → search/theme → self-check
   js/logicmap.js        the layered logic map on the home page (HTML boxes + SVG connector overlay)
   js/demo_*.js          live demos (sphere, reciprocal, chord, fronts), registered with MFAT.demo(name, mount)
-  js/play_model.js      2D playground numerics (no DOM): true fields, exact rays, kernels, B-spline inversion, LOO
-  js/play_ui.js         2D playground page (#/play): experiments, canvas panels, controls, data table, self-test
+  js/play_model.js      2D playground numerics (no DOM): true fields (terrain flows, wind profiles, potential-flow
+                        building blocks with mirror images), exact rays, kernels, B-spline inversion, LOO
+  js/play_ui.js         2D playground (#/play): the flow builder and the guided experiments in one component;
+                        canvas panels, controls, score and missions, data table, self-test
   content/manifest.js   the outline: part/step ids, equation→step map, toolbox ids, demo placements, playground chips
   content/home.js       home page data: hero text, logic-map boxes and edges, tiles, future design ideas
   content/part*.js      Parts 0–9 (Parts 2, 4, 8 are split into a/b files)
   content/ref_*.js      reference pages: symbols, equation index, assumptions, numbers (ref_tables.js),
                         toolbox (ref_toolbox_a/b/c.js), open questions (ref_open.js)
-  content/playground.js text of the 2D playground: lead, 6 guided experiments, how it works, limits
+  content/playground.js text of the 2D playground: lead, the builder, 8 guided experiments, how it works, limits
   tools/check.py        content checker (static rules + real render in headless Edge/Chrome)
   tools/check.html      the page check.py renders headless
   tools/play_test.py    numerical tests of the playground against exact solutions (renders tools/play_test.html)
+  tools/play_ref.js     reference winds of the building blocks from an independent implementation (used by the tests)
+  tools/shot.py         screenshot of any route at any window size and theme, or a scripted measurement on the page
+                        (headless Edge/Chrome; shows the page inside tools/shot_frame.html)
   tools/play_shot.html  dev page: one experiment + a JSON settings patch, computed synchronously — for headless
                         screenshots (msedge --headless=new --screenshot=… "…/play_shot.html?exp=e7&theme=dark&patch=…")
   assets/katex/         KaTeX 0.16.11 (offline maths rendering)
@@ -49,8 +64,15 @@ mfat_website/
   literals. `js/core.js` parses them with `DOMParser` and renders the cards — the layout can change without touching
   content.
 - **Routing via URL hash:** `#/` home · `#/p/4` part · `#/p/4/4.1` step · `#/r/toolbox/fermat` reference entry ·
-  `#/eq/23` jumps to the step that owns equation (23) and highlights it · `#/play` the 2D playground, `#/play/e3` one
-  of its experiments. Back/forward work; links are shareable.
+  `#/eq/23` jumps to the step that owns equation (23) and highlights it · `#/play` the 2D playground (it opens the
+  flow builder, `#/play/build`), `#/play/e3` one of its guided experiments. Back/forward work; links are shareable.
+- **Layout and units.** All lengths are in rem with 1 rem = 100 px (`.13rem` = 13 px); the rule is explained at the
+  top of `css/style.css`. Above 2600 px the root size grows with the window. Canvases read the same factor
+  (`uiScale()` in `js/play_ui.js`).
+- **The playground has two modes in one component.** `S.mode = "guided"` (experiments e1–e8, panels side by side) or
+  `"build"` (the builder: fields stacked, palettes, selection bars, score, missions, side column). The builder is the
+  experiment id `build`: route `#/play/build`, the default of `#/play`, and the compact instance on the home page.
+  The scene built on the home page is kept in memory and shown again on the full page (and back).
 - **Step card:** `does` + key equations visible; then figure/demo, a 🔗 connection line, and expandable blocks
   (step-by-step derivation, background theorem, examples, numbers); ⚠ watch-outs; "≠ PDF" notes; "Used in →" chips.
 - **Search:** header box or the `/` key — finds parts, steps, toolbox entries and equation numbers.
@@ -126,6 +148,38 @@ horizontal page overflow at 640 px, all 45 figures theme-aware.
   fine checkerboard it had been 24 % too low), the play animation kept running after switching experiments and jumped
   after a hidden tab, three text numbers and two wordings. Node ids now restart per experiment, so every experiment
   opens with the same noise draw and its numbers are reproducible.
+- **2026-12-08 — Full-width layout, playground on the home page, plateau step (experiment e8).** The page now uses
+  the whole window: sidebar outline plus full-width main column, rem units with a root size that grows on screens
+  wider than 2600 px. The home page got the playground strip under the hero. New terrain: plateau – slope – plateau,
+  an exact potential flow (uniform wind plus a uniform sheet of sources along the base of the slope; the ground is
+  the dividing streamline, flat upstream, approaching the upper level like 1/x). New tool `tools/shot.py`:
+  screenshots of any route at any window size and theme in headless Edge, and scripted measurements
+  (`py tools/shot.py - ROUTE --run-file probe.js` prints what the script returns).
+- **2026-12-08 — Flow builder (`#/play/build`, the new default of the playground and of the home page).**
+  *Model* (`makeTruth` in `js/play_model.js`): each terrain flow is a conformal map `F_t(Z) = φ_t + iη` of the air
+  onto the upper half plane (flat `Z`; hill `Z + Ha/(Z − (x_c − ia))`; step `Z + (s/π)[(Z−x₁)ln(Z−x₁) − (Z−x₂)ln(Z−x₂)] − iH`).
+  A building block at `Z_k` lives at `W_k = F_t(Z_k)` with a mirror image at the conjugate point, so no block blows
+  through the ground on any terrain. Blocks follow the lecture's table of singularities (`z = x + iy` there):
+  source/sink `(Q/2π) ln z`, vortex `−i(Γ/2π) ln z` (Γ > 0 counter-clockwise), dipole `−(μ/2π)e^{iβ}/z` (β = 0: the
+  table's x-dipole; β = 180°: against the wind, the cylinder), stagnation flow `(a/2) z²` centred on the ground. Every
+  singularity has a Gaussian core, `1/r² → (1 − e^{−r²/a²})/r²`. The boundary-layer profile `u ∝ ((η+2)/102)^α` is not
+  a potential flow; the blocks are added to it kinematically.
+  *Interface* (`js/play_ui.js`): palette buttons arm a tool, the next click in the matching field places the item and
+  keeps dragging it; selection bar under each field (strength, dipole axis, Remove, and a line that ties the block to
+  the lecture: stagnation point of the half-body, cylinder radius); presets change only the terrain; one-step undo;
+  keyboard placement; limits of 8 blocks and 10 nodes; streamlines in both fields.
+  *Checks:* an independent reviewer agent re-implemented the block physics in complex arithmetic (Python/numpy); the
+  page's wind agrees with it to 5·10⁻¹⁴ m/s at 330 points on the three terrains (`tools/play_ref.js`, section 14 of
+  `tools/play_test.html`). Two of its findings changed the model: near the foot of the step `F_t' → 0`, and a core
+  radius `a|F_t'|` let the added wind of a block grow to several times its flat-ground value (now the core radius in
+  the map plane is at least 0.75 a; worst case 1.3 times flat ground); and the step's logarithms had their branch cut
+  under the lower plateau (now continued through it). `py tools/play_test.py`: 67 checks. The self-test in
+  `check.py --all` also compares the pair counts that the texts quote (builder 18/0/3, e8 22/6/0). A second reviewer
+  criticised the planned interface before it was built (12 findings: no double-click actions, selection bar at the
+  field, score defined for every state, presets keep the blocks, and so on); all were adopted.
+  *Experiment 8* moved two masts (x = 95, 165, 280 instead of 100, 170, 250): one mast pair had been hidden by only
+  6 cm of ground, which made the count fragile. Now the crest hides masts 4 and 5 from masts 1 to 3 by at least 1.5 m.
+  Its text was corrected (mean slope 15°, not 18°; why the upper plateau is not level) and re-measured.
 
 ## 6. Issues found in the PDF (marked "≠ PDF" on the site)
 
@@ -156,9 +210,11 @@ The most consequential ones; every one is explained in its step:
    the node-geometry planner idea would quantify both. The playground suggests one concrete step: an
    impermeable-ground prior (section 8).
 3. Work through the **Open questions** page (attitude accuracy of the arrays, clock sync, multipath) before hardware.
-4. Playground extensions worth having: ~~fronts of the truth and the reconstruction~~ (done, e7); the nonlinear
-   refinement of Part 8 as a second solver; moving node configurations within one window (6.1: "relocating nodes
-   multiplies the chords"); a shareable link that stores the current settings.
+4. Playground extensions worth having: ~~fronts of the truth and the reconstruction~~ (done, e7); ~~building the
+   true field from potential-flow elements~~ (done, the flow builder); the nonlinear refinement of Part 8 as a second
+   solver; moving node configurations within one window (6.1: "relocating nodes multiplies the chords"); a shareable
+   link that stores the current settings or the built scene; a divergence term in the reconstruction, so that the
+   out-of-plane inflow of a real 3D wind (the builder's "source") can be fitted.
 
 ## 8. What the 2D playground showed (measured, 2026-11-02)
 
@@ -190,3 +246,26 @@ Numbers from the six experiments; they are specific to a 400 m × 200 m slice wi
 - **The morphing is tiny.** Over a 40 m hill in a 6 m/s wind the fronts deviate at most 1.4 m from the uniform-field
   spheres over 300–450 m of travel; reconstructed and true fronts differ by ≈ 0.05 m between nodes and ≈ 0.02 m at the
   receivers. Seeing this needs ×30 magnification — and measuring it needs microsecond timing (Part 3).
+
+### What the flow builder showed (measured 2026-12-08; default layout: masts at x = 60, 200, 340 and four drones)
+
+- **A boundary layer shadows the ground.** With `u ∝ (z+2 m)^0.2`, 8 m/s at 100 m, the three mast-to-mast pairs lose
+  their upwind ray (refraction away from the ground). 18 of 21 pairs remain and 84 % of the wind's variation in the
+  hull is recovered (error 0.19 of 1.16 m/s). Two drones at 35 m height bring it to 90–92 %.
+- **Smooth and broad is recoverable, compact is not.** One block in the middle of the field: stagnation flow
+  (linear wind) 88 %; vortex of 400 m²/s with a 15 m core 57 % (uniform wind, core 8/15/25/40 m: 39/56/73/82 %);
+  dipole 3000 m³/s 77 %, 8000 m³/s 58 %. Three more nodes around the vortex give 73 %.
+- **A source cannot be represented.** The reconstruction uses a stream function, so it contains only winds with
+  ∇·U = 0. One source of 400 m²/s: 36 %, and extra nodes do not help (38 % with three more drones). This is a
+  property of the 2D model: in three dimensions a slice can gain air from the side.
+- **The classic bodies are below the resolution.** Half-body, Rankine oval and cylinder (dipole against the wind,
+  radius √(μ/(2πU)) = 18 m) look like the textbook pictures in field 1 and score 10 % or less.
+- **Terrain presets with the same nodes:** flat 84 %, plateau step 88 % (2 pairs blocked), hill 82 % (3 blocked,
+  2 without a direct ray).
+- **A steep profile at the ground is a representation limit.** In experiment 8 with the boundary layer, χ²/N_d rises
+  to 1.4 also when the data come from the linear kernels: the splines with their smoothness prior cannot follow the
+  profile near the ground. It is not ray bending.
+- **Mission layouts that were tried** (so that the goals are known to be reachable): boundary layer 90 %: add drones
+  at (302, 35) and (132, 35); vortex 70 %: vortex +400 at (200, 90), then drone (166, 35), mast at x = 268, drone
+  (200, 150) → 73 %; plateau step 90 %: add a drone at (200, 70) → 91 %; cylinder: uniform profile, 4 m/s, core 8 m,
+  dipole 8000 m³/s, axis 180°.

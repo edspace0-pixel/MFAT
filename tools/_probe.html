@@ -1,0 +1,8 @@
+<!doctype html><html><head><meta charset="utf-8">
+<script src="../assets/katex/katex.min.js"></script></head><body><pre id="out"></pre>
+<script>
+var r=[]; try{ katex.renderToString("\frac{a}{b"); r.push("no error?"); }catch(e){ r.push("ERR:"+e.message); }
+try{ katex.renderToString("c(\mathbf x)\,|\nabla T_i| + \mathbf U\cdot\nabla T_i = 1 \tag{7}",{displayMode:true}); r.push("ok7"); }catch(e){ r.push("ERR7:"+e.message); }
+r.push("q="+location.search);
+document.getElementById("out").textContent=r.join("\n");
+</script></body></html>

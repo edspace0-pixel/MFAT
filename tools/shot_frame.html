@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MFAT screenshot frame</title>
+<!-- Dev page for screenshots and scripted checks (used by tools/shot.py): the site in an iframe of a given size.
+       tools/shot_frame.html?w=390&h=1400&theme=light&r=%23/p/4&run=<JavaScript>
+     Why an iframe:
+       - a headless browser window cannot be narrower than about 500 px, so a phone-width layout needs a narrow frame;
+       - the theme is stored in localStorage, which this page (same origin as the site) sets before the site loads;
+       - a headless screenshot ignores scrolling of the page itself, but shows a scrolled frame;
+       - run=<code> runs in the site's window once it has loaded (the body of an async function; MFAT, document and
+         window are the site's). What it returns is written, as JSON, into a hidden element with the id "result". -->
+<style>html,body{margin:0;background:#888} iframe{border:0;display:block;background:#fff}</style>
+</head>
+<body>
+<script>
+(function () {
+  "use strict";
+  const q = new URLSearchParams(location.search), th = q.get("theme"), run = q.get("run");
+  try {
+    if (th === "light" || th === "dark") localStorage.setItem("mfat-theme", th);
+    else localStorage.removeItem("mfat-theme");
+  } catch (e) {}
+  const f = document.createElement("iframe");
+  f.width = q.get("w") || 390; f.height = q.get("h") || 1400;
+  f.src = "../index.html?shot=" + (q.get("n") || "x") + (q.get("r") || "#/");
+  const done = (v) => {
+    const pre = document.createElement("pre");
+    pre.id = "result"; pre.hidden = true;
+    let s; try { s = JSON.stringify(v === undefined ? null : v); } catch (e) { s = JSON.stringify("unserializable: " + e.message); }
+    pre.textContent = s;
+    document.body.appendChild(pre);
+  };
+  if (run) f.addEventListener("load", () => setTimeout(async () => {
+    try {
+      const w = f.contentWindow;
+      done(await new w.Function("return (async () => {" + run + "\n})()")());
+    } catch (e) { done("ERROR " + (e && e.message ? e.message : e)); }
+  }, 300), { once: true });
+  document.body.appendChild(f);
+})();
+</script>
+</body>
+</html>

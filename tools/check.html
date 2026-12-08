@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Render check, driven by tools/check.py (headless Edge/Chrome, --dump-dom).
+     Loads core + the requested content/demo files, renders every part and reference page with the
+     real renderer, typesets with KaTeX and writes a JSON report into the PRE element below. -->
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<script>
+  window.__jsErrors = [];
+  window.addEventListener("error", function (e) {
+    __jsErrors.push(String(e.message) + " @ " + String(e.filename || "").split("/").slice(-2).join("/") + ":" + (e.lineno || "?"));
+  });
+</script>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../js/core.js"></script>
+<script src="../content/manifest.js"></script>
+<script>
+  (function () {
+    var q = new URLSearchParams(location.search);
+    (q.get("files") || "").split(",").filter(Boolean).forEach(function (f) {
+      document.write('<script src="../' + f.replace(/"/g, "") + '"><\/script>');
+    });
+  })();
+</script>
+</head>
+<body>
+<pre id="report"></pre>
+<script>
+  (function () {
+    var q = new URLSearchParams(location.search), out;
+    try {
+      out = MFAT.check({ all: q.get("all") === "1", demos: q.get("demos") === "1" });
+    } catch (e) {
+      out = { fatal: String(e && e.stack || e) };
+    }
+    out.jsErrors = window.__jsErrors;
+    document.getElementById("report").textContent = JSON.stringify(out);
+  })();
+</script>
+</body>
+</html>

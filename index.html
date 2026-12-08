@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MFAT · Mean-Flow Acoustic Tomography</title>
+<!--
+  Learning site for the mean-flow acoustic tomography scheme
+  (concept document "Acoustic Tomography of a Mean 3D Flow — Physical and Mathematical Scheme", 23 Sep 2026).
+  Opens offline by double-click. Layout: js/core.js + css/style.css. Content: content/*.js.
+  How it is built and how to edit it: WORKFLOW.md and AUTHORING.md in this folder.
+-->
+<link rel="stylesheet" href="assets/katex/katex.min.css">
+<link rel="stylesheet" href="css/style.css">
+<script>try { var t = localStorage.getItem("mfat-theme"); if (t) document.documentElement.setAttribute("data-theme", t); } catch (e) {}</script>
+</head>
+<body>
+<header class="top"><div class="hwrap">
+  <button class="iconbtn navbtn" id="navbtn" type="button" aria-label="Open the navigation" aria-expanded="false" aria-controls="side">☰</button>
+  <a class="brand" href="#/"><span class="logo">◎</span><span>MFAT<small>Mean-flow acoustic tomography</small></span></a>
+  <span class="spacer"></span>
+  <div class="search"><span class="ic">⌕</span><input id="search" type="search" placeholder="Search  ( / )" autocomplete="off" aria-label="Search the site"><div class="results" id="results"></div></div>
+  <button class="iconbtn" id="themebtn" type="button" aria-label="Toggle dark mode">☾</button>
+</div></header>
+<div class="shell">
+  <nav class="side" id="side" aria-label="Site navigation"></nav>
+  <div class="side-backdrop" id="sideback"></div>
+  <main id="app"></main>
+</div>
+<footer class="foot">MFAT learning site · built from the concept document of 23 Sep 2026 · equation numbers as in the PDF · works offline</footer>
+
+<script src="assets/katex/katex.min.js"></script>
+<script src="assets/katex/auto-render.min.js"></script>
+<script src="js/core.js"></script>
+<script src="content/manifest.js"></script>
+<script src="content/home.js"></script>
+<script src="content/part0.js"></script>
+<script src="content/part1.js"></script>
+<script src="content/part2a.js"></script>
+<script src="content/part2b.js"></script>
+<script src="content/part3.js"></script>
+<script src="content/part4a.js"></script>
+<script src="content/part4b.js"></script>
+<script src="content/part5.js"></script>
+<script src="content/part6.js"></script>
+<script src="content/part7.js"></script>
+<script src="content/part8a.js"></script>
+<script src="content/part8b.js"></script>
+<script src="content/part9.js"></script>
+<script src="content/ref_tables.js"></script>
+<script src="content/ref_toolbox_a.js"></script>
+<script src="content/ref_toolbox_b.js"></script>
+<script src="content/ref_toolbox_c.js"></script>
+<script src="content/ref_open.js"></script>
+<script src="content/playground.js"></script>
+<script src="js/logicmap.js"></script>
+<script src="js/demo_sphere.js"></script>
+<script src="js/demo_reciprocal.js"></script>
+<script src="js/demo_chord.js"></script>
+<script src="js/demo_fronts.js"></script>
+<script src="js/play_model.js"></script>
+<script src="js/play_ui.js"></script>
+<script>MFAT.start();</script>
+</body>
+</html>

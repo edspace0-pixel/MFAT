@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Playground snapshot</title>
+<!-- Dev page for visual checks of the 2D playground without the site shell: mounts one experiment, applies a settings
+     patch, computes synchronously (fronts included) and scrolls to the panels. Query parameters:
+       exp=e7   theme=dark|light   patch={"truth":{"ghost":{"on":true}},"view":{"mag":"100"}}   scroll=panels
+     Screenshot headless, e.g. msedge --headless=new --screenshot=out.png --window-size=1280,900 "…/play_shot.html?exp=e7" -->
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../css/style.css">
+<script>var Q = new URLSearchParams(location.search); if (Q.get("theme")) document.documentElement.setAttribute("data-theme", Q.get("theme"));</script>
+</head>
+<body>
+<main id="app"><div class="play" id="play"></div></main>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../js/core.js"></script>
+<script src="../content/manifest.js"></script>
+<script src="../content/playground.js"></script>
+<script src="../js/play_model.js"></script>
+<script src="../js/play_ui.js"></script>
+<script>
+(function () {
+  "use strict";
+  const p = MFAT.playground.mount(document.getElementById("play"), Q.get("exp") || "e2");
+  const patch = Q.get("patch") ? JSON.parse(Q.get("patch")) : null;
+  const merge = (a, b) => Object.keys(b).forEach(k => {
+    if (b[k] && typeof b[k] === "object" && !Array.isArray(b[k]) && a[k] && typeof a[k] === "object") merge(a[k], b[k]);
+    else a[k] = b[k];
+  });
+  if (patch) { merge(p.state(), patch); p.sync(); }
+  const r = p.flush(patch && patch.view ? patch.view : null, 4);
+  MFAT.typeset(document.getElementById("play"));
+  // headless screenshots ignore scrolling, so hide what sits above the panels instead
+  if (Q.get("scroll") === "panels") document.querySelectorAll(".phead,.pl-lead,.pl-chips,.pl-exp").forEach(e => { e.style.display = "none"; });
+  p.flush(null, 0);
+  document.title = r.err ? "ERROR " + r.err : "ok";
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Playground numerics test</title></head>
+<body>
+<!-- Numerical tests of js/play_model.js against exact solutions. Run: py tools/play_test.py (headless Edge/Chrome);
+     or open this page in a browser and read the report below. -->
+<script src="../js/play_model.js"></script>
+<script>
+(function () {
+"use strict";
+const P = MFAT.playModel, out = { tests: [], fatal: null };
+function check(name, value, tol, info) { out.tests.push({ name, value, tol, ok: Math.abs(value) <= tol && isFinite(value), info: info || "" }); }
+try {
+  const C0 = P.C0;
+  // ---- 1) B-spline: partition of unity, derivatives against finite differences
+  {
+    const A = [0, 1, 2, 3].map(() => new Float64Array(4)), Pp = [0, 1, 2, 3].map(() => new Float64Array(4)), Mm = [0, 1, 2, 3].map(() => new Float64Array(4));
+    const h = 1e-5;
+    let pu = 0, d1 = 0, d2 = 0, d3 = 0;
+    for (let t = 0.03; t < 1; t += 0.1) {
+      P.bsp(t, A[0], A[1], A[2], A[3]); P.bsp(t + h, Pp[0], Pp[1], Pp[2], Pp[3]); P.bsp(t - h, Mm[0], Mm[1], Mm[2], Mm[3]);
+      pu = Math.max(pu, Math.abs(A[0][0] + A[0][1] + A[0][2] + A[0][3] - 1));
+      for (let k = 0; k < 4; k++) {
+        d1 = Math.max(d1, Math.abs((Pp[0][k] - Mm[0][k]) / (2 * h) - A[1][k]));
+        d2 = Math.max(d2, Math.abs((Pp[1][k] - Mm[1][k]) / (2 * h) - A[2][k]));
+        d3 = Math.max(d3, Math.abs((Pp[2][k] - Mm[2][k]) / (2 * h) - A[3][k]));
+      }
+    }
+    check("B-spline partition of unity", pu, 1e-14);
+    check("B-spline first derivative vs FD", d1, 1e-8);
+    check("B-spline second derivative vs FD", d2, 1e-8);
+    check("B-spline third derivative vs FD", d3, 1e-8);
+  }
+  // ---- 2) evalModel: u = psi_z, w = −psi_x, omega = −lap psi against finite differences of psi
+  const B = P.makeBasis(25), ev = P.makeEval(B);
+  const rnd = (i) => Math.sin(12.9898 * i + 78.233) * 43758.5453 % 1;
+  const mR = new Float64Array(B.n).map((_, i) => 50 * rnd(i + 1));
+  function psiAt(m, x, z) { ev.at(x, z); let s = 0; for (let p = 0; p < 4; p++) for (let r = 0; r < 4; r++) s += m[(ev.ix + p) * B.npz + ev.iz + r] * ev.X0[p] * ev.Z0[r]; return s; }
+  {
+    const o = [0, 0, 0, 0], h = 1e-3;
+    let e = 0, eo = 0;
+    [[33, 47], [120.5, 12.2], [301, 177], [399.2, 0.8]].forEach(([x, z]) => {
+      P.evalModel(B, ev, mR, x, z, o);
+      const uz = (psiAt(mR, x, z + h) - psiAt(mR, x, z - h)) / (2 * h), ux = (psiAt(mR, x + h, z) - psiAt(mR, x - h, z)) / (2 * h);
+      e = Math.max(e, Math.abs(o[1] - uz) / (1 + Math.abs(uz)), Math.abs(o[2] + ux) / (1 + Math.abs(ux)));
+      const lap = (psiAt(mR, x + h, z) + psiAt(mR, x - h, z) + psiAt(mR, x, z + h) + psiAt(mR, x, z - h) - 4 * psiAt(mR, x, z)) / (h * h);
+      eo = Math.max(eo, Math.abs(o[3] + lap) / (1 + Math.abs(lap)));
+    });
+    check("evalModel u, w vs FD of psi (rel.)", e, 1e-6);
+    check("evalModel omega vs FD of psi (rel.)", eo, 1e-3);
+  }
+  // ---- 3) kernel rows vs direct quadrature of the B-spline field (random coefficients)
+  {
+    const a = { x: 31.7, z: 12.3 }, b = { x: 377.1, z: 163.9 };
+    const r = P.chordRows(B, a, b, { D: true, S: true, th: true });
+    const dot = (g) => g.reduce((s, v, i) => s + v * mR[i], 0);
+    const L = Math.hypot(b.x - a.x, b.z - a.z), tx = (b.x - a.x) / L, tz = (b.z - a.z) / L, ex = -tz, ez = tx, N = 20000;
+    let iUt = 0, iC = 0, iUe = 0, iRef = 0;
+    const o = [0, 0, 0, 0], op = [0, 0, 0, 0], om = [0, 0, 0, 0], h = 1e-3;
+    for (let k = 0; k < N; k++) {
+      const s = (k + 0.5) * L / N, x = a.x + s * tx, z = a.z + s * tz;
+      P.evalModel(B, ev, mR, x, z, o);
+      iUt += (o[1] * tx + o[2] * tz) / N; iC += o[0] / N; iUe += (o[1] * ex + o[2] * ez) / N;
+      P.evalModel(B, ev, mR, x + h * ex, z + h * ez, op); P.evalModel(B, ev, mR, x - h * ex, z - h * ez, om);
+      const fp = op[0] + op[1] * tx + op[2] * tz, fm = om[0] + om[1] * tx + om[2] * tz;
+      iRef += (s / L) * (fp - fm) / (2 * h) * L / N;
+    }
+    const th = -(iUe + iRef) / C0;
+    check("D-row vs quadrature (m/s)", dot(r.gD) - iUt, 1e-6, `row ${dot(r.gD).toFixed(6)} vs ${iUt.toFixed(6)}`);
+    check("S-row vs quadrature (m/s)", dot(r.gS) - iC, 1e-6);
+    check("th-row vs quadrature (rad)", dot(r.gT) - th, 1e-8, `row ${dot(r.gT).toExponential(5)} vs ${th.toExponential(5)}`);
+  }
+  // ---- 4) closed forms (33) for a linear field represented exactly by the cubic B-splines
+  {
+    // psi = 3 z + 0.004 x z − 0.002 x² + 0.001 z²  ->  U = (3 + 0.004 x + 0.002 z, −0.004 z + 0.004 x), trace(A) = 0
+    // delta c = 0.4 + 0.003 x − 0.005 z
+    const f = (x, z) => 3 * z + 0.004 * x * z - 0.002 * x * x + 0.001 * z * z, fxx = -0.004, fzz = 0.002, fxz = 0.004;
+    const g = (x, z) => 0.4 + 0.003 * x - 0.005 * z;
+    const m = new Float64Array(B.n);
+    for (let p = 0; p < B.npx; p++) for (let q = 0; q < B.npz; q++) {
+      const X = (p - 1) * B.hx, Z = (q - 1) * B.hz, k = p * B.npz + q;   // Greville points; quasi-interpolant exact for these polynomials
+      m[k] = f(X, Z) - B.hx * B.hx / 6 * fxx - B.hz * B.hz / 6 * fzz + B.hx * B.hx * B.hz * B.hz / 36 * 0;
+      m[B.nc + k] = g(X, Z);
+    }
+    const o = [0, 0, 0, 0];
+    let e = 0;
+    [[10, 10], [222, 77], [390, 190]].forEach(([x, z]) => { P.evalModel(B, ev, m, x, z, o); e = Math.max(e, Math.abs(o[1] - (3 + 0.004 * x + 0.002 * z)), Math.abs(o[2] - (-0.004 * z + 0.004 * x)), Math.abs(o[0] - g(x, z))); });
+    check("linear field reproduced exactly by the basis", e, 1e-10);
+    const a = { x: 50, z: 30 }, b = { x: 330, z: 150 };
+    const L = Math.hypot(b.x - a.x, b.z - a.z), tx = (b.x - a.x) / L, tz = (b.z - a.z) / L, ex = -tz, ez = tx;
+    const Mx = (a.x + b.x) / 2, Mz = (a.z + b.z) / 2, U = [3 + 0.004 * Mx + 0.002 * Mz, -0.004 * Mz + 0.004 * Mx];
+    const rF = P.chordRows(B, a, b, { D: true, S: true, th: true }), rB = P.chordRows(B, b, a, { th: true });
+    const dot = (gg) => gg.reduce((s, v, i) => s + v * m[i], 0);
+    const nF = dot(rF.gT), nBrev = -dot(rB.gT);                          // n_ji.e (e of the forward chord) = −(n_ji.e_ji)
+    const Ae = [0.004 * ex + 0.002 * ez, 0.004 * ex - 0.004 * ez];        // A e with A = [[0.004, 0.002], [0.004, −0.004]]
+    check("(33) D = U(M).t", dot(rF.gD) - (U[0] * tx + U[1] * tz), 1e-10);
+    check("(33) S-row = delta c(M)", dot(rF.gS) - g(Mx, Mz), 1e-10);
+    check("(33) −(c0/2)(n_ij + n_ji).e = U(M).e + (L/2) grad c.e", -C0 / 2 * (nF + nBrev) - (U[0] * ex + U[1] * ez + L / 2 * (0.003 * ex - 0.005 * ez)), 1e-9);
+    check("(33) −c0 (n_ij − n_ji).e = L tᵀ A e", -C0 * (nF - nBrev) - L * (tx * Ae[0] + tz * Ae[1]), 1e-9);
+    // prior null space: linear fields have zero roughness
+    const { PU, PC } = P.priorMats(B);
+    let qU = 0, qC = 0, qR = 0;
+    for (let i = 0; i < B.nc; i++) for (let j = 0; j < B.nc; j++) { qU += m[i] * PU[i * B.nc + j] * m[j]; qC += m[B.nc + i] * PC[i * B.nc + j] * m[B.nc + j]; qR += mR[i] * PU[i * B.nc + j] * mR[j]; }
+    check("prior: roughness of a linear wind field", qU, 1e-9, `random field: ${qR.toExponential(3)}`);
+    check("prior: roughness of a linear delta c", qC, 1e-12);
+  }
+  // ---- 5) exact rays: uniform field against the drifting sphere (12), (14)
+  {
+    const c = 343.6, U = [6, 2];
+    const at = (x, z, o) => { o[0] = c; o[1] = U[0]; o[2] = U[1]; };
+    let et = 0, en = 0;
+    [[{ x: 20, z: 30 }, { x: 380, z: 170 }], [{ x: 380, z: 170 }, { x: 20, z: 30 }], [{ x: 100, z: 190 }, { x: 140, z: 10 }]].forEach(([a, b]) => {
+      const r = P.shoot(at, a, b);
+      const L = Math.hypot(b.x - a.x, b.z - a.z), tx = (b.x - a.x) / L, tz = (b.z - a.z) / L;
+      const Up = U[0] * tx + U[1] * tz, Uq = -U[0] * tz + U[1] * tx, tau = L / (Up + Math.sqrt(c * c - Uq * Uq));
+      const nx = (b.x - a.x - U[0] * tau) / (c * tau), nz = (b.z - a.z - U[1] * tau) / (c * tau);
+      et = Math.max(et, Math.abs(r.tau - tau)); en = Math.max(en, Math.hypot(r.nx - nx, r.nz - nz), Math.abs(r.pm - 1 / (c + U[0] * nx + U[1] * nz)) * c * c);
+    });
+    check("ray tau vs exact (12) (s)", et, 1e-9);
+    check("ray front normal and |p| vs exact (14), (8)", en, 1e-8);
+  }
+  // ---- 6) exact rays: linear sound-speed profile, no wind: tau = arccosh(1 + g² r²/(2 c1 c2))/|g|
+  {
+    const g = -0.05, c0 = 343;
+    const at = (x, z, o) => { o[0] = c0 + g * z; o[1] = 0; o[2] = 0; };
+    let e = 0;
+    [[{ x: 10, z: 20 }, { x: 390, z: 40 }], [{ x: 50, z: 180 }, { x: 300, z: 5 }]].forEach(([a, b]) => {
+      const r = P.shoot(at, a, b), d2 = (b.x - a.x) ** 2 + (b.z - a.z) ** 2, c1 = c0 + g * a.z, c2 = c0 + g * b.z;
+      e = Math.max(e, Math.abs(r.tau - Math.acosh(1 + g * g * d2 / (2 * c1 * c2)) / Math.abs(g)));
+    });
+    check("ray tau in a linear c(z) vs exact (s)", e, 1e-9);
+  }
+  // ---- 7) truth: hill top height, flow tangent to the ground, divergence-free
+  {
+    const T = P.makeTruth({ terrain: "hill", h0: 40, a: 80, U0: 6, profile: "shear", alpha: 0.2, eddy: { on: true, x: 150, z: 70, R: 35, V: 3 }, cGround: 0.5, cGrad: -0.006 }, []);
+    check("hill top height = h0", T.ground(200) - 40, 1e-9);
+    const o = [0, 0, 0], h = 1e-3;
+    let tan = 0, div = 0;
+    for (let x = 5; x < 400; x += 37) {
+      const zg = T.ground(x), s = (T.ground(x + h) - T.ground(x - h)) / (2 * h);
+      T.at(x, zg, o);
+      tan = Math.max(tan, Math.abs(o[2] - s * o[1]) / Math.hypot(1, s));                 // normal component at the ground
+      const z = zg + 20; const f = (xx, zz) => { T.at(xx, zz, o); return [o[1], o[2]]; };
+      div = Math.max(div, Math.abs((f(x + h, z)[0] - f(x - h, z)[0]) / (2 * h) + (f(x, z + h)[1] - f(x, z - h)[1]) / (2 * h)));
+    }
+    check("no flow through the hill (m/s)", tan, 1e-8);
+    check("div U of the truth (1/s)", div, 1e-6);
+  }
+  // ---- 8) ghost: linear-model data unchanged (exactly up to the second-order U_perp² term in S)
+  {
+    const nodes = [{ id: 1, kind: "mic", x: 30 }, { id: 2, kind: "mic", x: 200 }, { id: 3, kind: "mic", x: 370 }, { id: 4, kind: "drone", x: 100, z: 120 }, { id: 5, kind: "drone", x: 300, z: 130 }, { id: 6, kind: "drone", x: 210, z: 180 }];
+    const base = { terrain: "flat", h0: 40, a: 80, U0: 6, profile: "uniform", cGround: 0.5, cGrad: -0.006 };
+    const T0 = P.makeTruth(base, []); P.placeNodes(T0, nodes);
+    const T1 = P.makeTruth(Object.assign({}, base, { ghost: { on: true, amp: 1.5, beta: 0.7 } }), nodes);
+    const D = { model: "linear", noise: false, sD: 0.1, sTh: 1, sLoc: 0.15, seed: 1 };
+    const p0 = P.synthesize(T0, nodes, D), p1 = P.synthesize(T1, nodes, D);
+    let dD = 0, dT = 0, dL = 0, dS = 0;
+    p0.forEach((q, k) => { const r = p1[k]; if (q.status !== "ok") return; dD = Math.max(dD, Math.abs(q.D - r.D)); dT = Math.max(dT, Math.abs(q.thF - r.thF), Math.abs(q.thB - r.thB)); dL = Math.max(dL, Math.abs(q.locF - r.locF), Math.abs(q.locB - r.locB)); dS = Math.max(dS, Math.abs(q.S - r.S)); });
+    // the ghost's own size in the domain
+    const o = [0, 0, 0], o0 = [0, 0, 0]; let gmax = 0;
+    for (let x = 0; x <= 400; x += 10) for (let z = 3; z <= 200; z += 10) { T1.at(x, z, o); T0.at(x, z, o0); gmax = Math.max(gmax, Math.hypot(o[1] - o0[1], o[2] - o0[2])); }
+    check("ghost: max |ΔD| (m/s)", dD, 1e-6, `ghost speed up to ${gmax.toFixed(2)} m/s`);
+    check("ghost: max |Δ(n.e)| (rad)", dT, 1e-9);
+    check("ghost: max |Δ loc| (m/s)", dL, 1e-6);
+    check("ghost: max |ΔS| is second order (m/s)", dS, 0.05, "(U_perp² term only)");
+  }
+  // ---- 9) inversion: noise-free linear data of a linear field are fitted exactly; C_post check; LOO vs brute force
+  {
+    const nodes = [{ id: 1, kind: "mic", x: 30 }, { id: 2, kind: "mic", x: 200 }, { id: 3, kind: "mic", x: 370 }, { id: 4, kind: "drone", x: 100, z: 120 }, { id: 5, kind: "drone", x: 300, z: 130 }, { id: 6, kind: "drone", x: 210, z: 180 }];
+    const truthP = { terrain: "flat", h0: 40, a: 80, U0: 6, profile: "uniform", cGround: 0.5, cGrad: -0.006 };
+    const T = P.makeTruth(truthP, []); P.placeNodes(T, nodes);
+    const pairs = P.synthesize(T, nodes, { model: "linear", noise: false, sD: 0.1, sTh: 1, sLoc: 0.15, seed: 1 });
+    const Bb = P.makeBasis(50), evb = P.makeEval(Bb);
+    const M = P.makeModel(Bb, T, pairs, { DS: true, dir: true, loc: true, corrS: true, ground: false });
+    const sol = P.solve(M, 1);
+    const o = [0, 0, 0, 0], F = [0, 0, 0], hull = P.convexHull(nodes);
+    let eIn = 0, eOut = 0, where = "";
+    for (let x = 10; x < 400; x += 20) for (let z = 5; z < 200; z += 20) {
+      P.evalModel(Bb, evb, sol.m, x, z, o); T.at(x, z, F);
+      const e = Math.max(Math.abs(o[1] - F[1]), Math.abs(o[2] - F[2]), Math.abs(o[0] + P.C0 - F[0]));
+      if (P.inPoly(hull, x, z)) eIn = Math.max(eIn, e); else if (e > eOut) { eOut = e; where = `(${x}, ${z})`; }
+    }
+    check("noise-free linear field: max error inside the node hull (m/s)", eIn, 2e-3, `chi² = ${sol.chi2.toExponential(2)}, N = ${sol.nData}, ${sol.ms.toFixed(0)} ms`);
+    check("noise-free linear field: max error outside the hull (m/s)", eOut, 0.05, `at ${where}: extrapolation by the prior`);
+    // C_post: A C = I through L⁻¹
+    const n = Bb.n, A = P.factor(M, 1), Li = P.lowerInverse(A, n);
+    const Afull = M.GtWG.slice(), { PU, PC } = M.prior, nc = Bb.nc;
+    for (let i = 0; i < nc; i++) { for (let j = 0; j < nc; j++) { Afull[i * n + j] += PU[i * nc + j]; Afull[(nc + i) * n + nc + j] += PC[i * nc + j]; } Afull[i * n + i] += 1 / (12000 * 12000); Afull[(nc + i) * n + nc + i] += 1 / 900; }
+    let ce = 0;
+    for (let t = 0; t < 5; t++) {
+      const j = (t * 37) % n, col = new Float64Array(n);         // column j of C = L⁻ᵀ L⁻¹
+      for (let i = 0; i < n; i++) { let s = 0; for (let k = Math.max(i, j); k < n; k++) s += Li[k * n + i] * Li[k * n + j]; col[i] = s; }
+      for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < n; k++) s += Afull[i * n + k] * col[k]; ce = Math.max(ce, Math.abs(s - (i === j ? 1 : 0))); }
+    }
+    check("A · C_post = I", ce, 1e-6);
+    // LOO: noisy data, compare the Woodbury formula with refitting without one pair
+    const pn = P.synthesize(T, nodes, { model: "linear", noise: true, sD: 0.1, sTh: 1, sLoc: 0.15, seed: 3 });
+    const Mn = P.makeModel(Bb, T, pn, { DS: true, dir: true, loc: true, corrS: false, ground: false });
+    const sn = P.solve(Mn, 3), ySnap = Mn.rows.map(r => r.y), score = P.looScore(Mn, 3, ySnap);
+    let tot = 0, cnt = 0;
+    const pairIds = [...new Set(Mn.rows.slice(0, Mn.nReal).map(r => r.pair))];
+    pairIds.forEach(pid => {
+      const keep = pn.map((q, k) => k === pid ? Object.assign({}, q, { status: "left-out" }) : q);
+      const Mk = P.makeModel(Bb, T, keep, { DS: true, dir: true, loc: true, corrS: false, ground: false });
+      const sk = P.solve(Mk, 3);
+      Mn.rows.slice(0, Mn.nReal).forEach(r => { if (r.pair !== pid) return; const e2 = (r.y0 - P.predict(r, sk.m)) / r.s; tot += e2 * e2; cnt++; });
+    });
+    check("leave-pair-out: Woodbury vs refit", score - tot / cnt, 1e-8, `score ${score.toFixed(5)} (refit ${(tot / cnt).toFixed(5)}), ${pairIds.length} pairs`);
+  }
+  // ---- 10) ray data approach the linear model as the fields get weak: scale wind and sound-speed perturbation by
+  //          eps; the neglected terms are at least second order, so differences shrink at least like eps² (ratio >= 16)
+  {
+    const nodes = [{ id: 1, kind: "mic", x: 40 }, { id: 2, kind: "drone", x: 360, z: 150 }];
+    const mk = (e) => P.makeTruth({ terrain: "flat", h0: 40, a: 80, U0: 4 * e, profile: "shear", alpha: 0.25, eddy: { on: true, x: 200, z: 90, R: 40, V: 3 * e }, bubble: { on: true, x: 260, z: 60, R: 40, dC: 2 * e }, cGround: 0, cGrad: -0.01 * e }, []);
+    const rel = [];
+    [1, 0.25].forEach(e => {
+      const T = mk(e); P.placeNodes(T, nodes);
+      const pr = P.synthesize(T, nodes, { model: "ray", step: 0.5, noise: false, sD: 0.1, sTh: 1, sLoc: 0.15, seed: 1 })[0];
+      const pl = P.synthesize(T, nodes, { model: "linear", noise: false, sD: 0.1, sTh: 1, sLoc: 0.15, seed: 1 })[0];
+      rel.push({ e, dD: Math.abs(pr.D - pl.D), dS: Math.abs(pr.S - pl.S), dT: Math.abs(pr.thF - pl.thF), dL: Math.abs(pr.locF - pl.locF), D: pl.D, th: pl.thF });
+    });
+    const r = (k) => rel[0][k] / rel[1][k];
+    const info = (k) => rel.map(x => `eps ${x.e}: ${x[k].toExponential(2)}`).join(", ");
+    check("ray − linear D shrinks at least like eps² (1 − ratio/16)", Math.max(0, 1 - r("dD") / 16), 0.2, info("dD") + `; D = ${rel[0].D.toFixed(3)} m/s`);
+    check("ray − linear S shrinks at least like eps²", Math.max(0, 1 - r("dS") / 16), 0.2, info("dS"));
+    check("ray − linear n.e shrinks at least like eps²", Math.max(0, 1 - r("dT") / 16), 0.2, info("dT") + `; n.e = ${rel[0].th.toExponential(3)}`);
+    check("ray − linear loc shrinks at least like eps²", Math.max(0, 1 - r("dL") / 16), 0.2, info("dL"));
+  }
+  // ---- 12) fronts: ray fans against exact solutions
+  {
+    const src = { x: 120, z: 70 };
+    // (a) uniform field: every stored point lies on the drifting circle |x − src − U t| = c t, (10)
+    const c = 343.4, U = [5.5, -1.2];
+    const atU = (x, z, o) => { o[0] = c; o[1] = U[0]; o[2] = U[1]; };
+    const fU = P.rayFan(P.makeRayRHS(atU), atU, src, { nr: 120 });
+    let e = 0, alive = 0;
+    for (let j = 0; j < fU.nr; j++) for (let k = 1; k <= fU.alive[j]; k++) {
+      const t = k * fU.dtS, i = j * (fU.K + 1) + k;
+      e = Math.max(e, Math.abs(Math.hypot(fU.X[i] - src.x - U[0] * t, fU.Z[i] - src.z - U[1] * t) - c * t)); alive++;
+    }
+    check("fan, uniform field: points on the drifting sphere (m)", e, 1e-8, `${alive} points`);
+    // (b) linear c(z), no wind: travel time to every stored point equals the exact arccosh formula
+    const g = -0.04, cl = (z) => 343 + g * z;
+    const atL = (x, z, o) => { o[0] = cl(z); o[1] = 0; o[2] = 0; };
+    const fL = P.rayFan(P.makeRayRHS(atL), atL, src, { nr: 90 });
+    let eL = 0;
+    for (let j = 0; j < fL.nr; j++) for (let k = 2; k <= fL.alive[j]; k++) {
+      const i = j * (fL.K + 1) + k, d2 = (fL.X[i] - src.x) ** 2 + (fL.Z[i] - src.z) ** 2;
+      eL = Math.max(eL, Math.abs(Math.acosh(1 + g * g * d2 / (2 * cl(src.z) * cl(fL.Z[i]))) / Math.abs(g) - k * fL.dtS));
+    }
+    check("fan, linear c(z): travel time to every point vs exact (s)", eL, 1e-9);
+    // (c) analytic B-spline right-hand side against finite differences of the B-spline field
+    const Bq = P.makeBasis(25), mq = new Float64Array(Bq.n).map((_, i) => (i < Bq.nc ? 400 : 1) * Math.sin(1.7 * i + 0.3));
+    const r1 = P.modelRHS(Bq, mq), r2 = P.makeRayRHS(P.modelAt(Bq, mq)), o1 = [0, 0, 0, 0], o2 = [0, 0, 0, 0];
+    let eR = 0;
+    [[37, 41], [201, 99], [355, 160], [12.5, 187]].forEach(([x, z]) => {
+      const pm = 1 / 343, px = pm * 0.6, pz = pm * 0.8;
+      r1(x, z, px, pz, o1); r2(x, z, px, pz, o2);
+      for (let q = 0; q < 4; q++) eR = Math.max(eR, Math.abs(o1[q] - o2[q]) / (q < 2 ? 343 : pm * 1));
+    });
+    check("analytic model RHS vs finite differences (rel.)", eR, 1e-5);
+    // (d) a uniform field represented exactly in the basis: psi = U0 z − W0 x, delta c const -> exact drifting sphere
+    const mU = new Float64Array(Bq.n);
+    for (let p = 0; p < Bq.npx; p++) for (let q = 0; q < Bq.npz; q++) {
+      const X = (p - 1) * Bq.hx, Z = (q - 1) * Bq.hz, k = p * Bq.npz + q;
+      mU[k] = U[0] * Z - U[1] * X; mU[Bq.nc + k] = c - P.C0;
+    }
+    const fM = P.rayFan(P.modelRHS(Bq, mU), P.modelAt(Bq, mU), src, { nr: 120 });
+    let eM = 0;
+    for (let j = 0; j < fM.nr; j++) for (let k = 1; k <= fM.alive[j]; k++) {
+      const t = k * fM.dtS, i = j * (fM.K + 1) + k;
+      eM = Math.max(eM, Math.abs(Math.hypot(fM.X[i] - src.x - U[0] * t, fM.Z[i] - src.z - U[1] * t) - c * t));
+    }
+    check("fan in the reconstructed-field code, uniform field: on the drifting sphere (m)", eM, 1e-8);
+    // (e) front offset: a field with c + 0.5 m/s has fronts exactly 0.5 t farther out (first 0.2 s: all rays inside)
+    const atB = (x, z, o) => { o[0] = c + 0.5; o[1] = U[0]; o[2] = U[1]; };
+    const fA10 = P.rayFan(P.makeRayRHS(atU), atU, src, { nr: 120, K: 10 }), fB10 = P.rayFan(P.makeRayRHS(atB), atB, src, { nr: 120, K: 10 });
+    const off = P.frontOffset(fA10, fB10, fA10), self = P.frontOffset(fU, fU, fU);
+    let s2 = 0;
+    for (let k = 3; k <= 10; k++) s2 += (0.5 * k * fA10.dtS) ** 2;
+    const expect = Math.sqrt(s2 / 8);
+    check("front offset of a fan against itself (m)", self.rms, 1e-12);
+    // a fan launched 3.5 ray spacings further round lies on the same front: offset 0, every point matched (first 0.2 s)
+    const fR = P.rayFan(P.makeRayRHS(atU), atU, src, { nr: 120, K: 10, th0: 3.5 * 2 * Math.PI / 120 });
+    const rot = P.frontOffset(fA10, fR, fA10);
+    check("front offset of a rotated fan on the same front (m)", rot.rms + rot.skipped, 1e-9, `${rot.n} points matched, ${rot.skipped} skipped`);
+    check("front offset for c + 0.5 m/s equals 0.5 t (RMS, m)", off.rms - expect, 1e-9, `rms ${off.rms.toFixed(6)} m over ${off.n} points, expected ${expect.toFixed(6)} m`);
+    // (f) receiver offsets: tau differences against (12)
+    const rcv = [{ x: 380, z: 150 }, { x: 20, z: 10 }];
+    const ro = P.receiverOffsets(atU, atB, src, rcv, () => -1e9);
+    const tau = (cc, r) => { const L = Math.hypot(r.x - src.x, r.z - src.z), tx = (r.x - src.x) / L, tz = (r.z - src.z) / L, up = U[0] * tx + U[1] * tz, uq = -U[0] * tz + U[1] * tx; return L / (up + Math.sqrt(cc * cc - uq * uq)); };
+    let eo = 0;
+    ro.forEach((r, i) => { eo = Math.max(eo, Math.abs(r.dt - (tau(c + 0.5, rcv[i]) - tau(c, rcv[i])))); });
+    check("receiver offsets vs exact (12) (s)", eo, 1e-9);
+  }
+  // ---- 13) plateau – slope – plateau terrain (uniform flow + source sheet): ground, tangency, potential flow
+  {
+    const mk = (H, L, prof) => P.makeTruth({ terrain: "step", stepH: H, stepL: L, U0: 6, profile: prof || "uniform", alpha: 0.2, cGround: 0, cGrad: 0 }, []);
+    let eG = 0, eFlat = 0, mono = 0, eD = 0, tan = 0, div = 0, curl = 0;
+    const o = [0, 0, 0], a = [0, 0, 0], b = [0, 0, 0], h = 1e-4, info = [];
+    [[40, 120], [20, 200], [70, 90]].forEach(([H, L]) => {
+      const T = mk(H, L), tr = T.tr;
+      let prev = -1;
+      for (let x = 0; x <= 400; x += 2.5) {
+        const zg = T.ground(x);
+        if (x < tr.xs) eFlat = Math.max(eFlat, Math.abs(zg));
+        if (zg > 1e-6) { P.etaInto(tr, x, zg, o); eG = Math.max(eG, Math.abs(o[0])); }
+        if (zg < prev - 1e-9) mono++;
+        prev = zg;
+        // analytic derivatives of eta against finite differences, 15 m above the ground
+        const z = zg + 15;
+        P.etaInto(tr, x, z, o); P.etaInto(tr, x + h, z, a); P.etaInto(tr, x - h, z, b);
+        eD = Math.max(eD, Math.abs((a[0] - b[0]) / (2 * h) - o[1]));
+        P.etaInto(tr, x, z + h, a); P.etaInto(tr, x, z - h, b);
+        eD = Math.max(eD, Math.abs((a[0] - b[0]) / (2 * h) - o[2]));
+        // wind tangent to the ground (away from the stagnation point, where the surface is vertical over centimetres)
+        if (zg > 0.5) {
+          const sl = (T.ground(x + 1e-3) - T.ground(x - 1e-3)) / 2e-3;
+          T.at(x, zg, o);
+          tan = Math.max(tan, Math.abs(o[2] - sl * o[1]) / Math.hypot(1, sl));
+        }
+        const f = (xx, zz) => { T.at(xx, zz, o); return [o[1], o[2]]; }, d = 1e-3;
+        const ux = (f(x + d, z)[0] - f(x - d, z)[0]) / (2 * d), wz = (f(x, z + d)[1] - f(x, z - d)[1]) / (2 * d);
+        const wx = (f(x + d, z)[1] - f(x - d, z)[1]) / (2 * d), uz = (f(x, z + d)[0] - f(x, z - d)[0]) / (2 * d);
+        div = Math.max(div, Math.abs(ux + wz)); curl = Math.max(curl, Math.abs(wx - uz));
+      }
+      T.at(tr.x2, T.ground(tr.x2) + 2, o); const crest = o[1];
+      T.at(tr.x1 - 3, 2, o); const foot = o[1];
+      info.push(`H ${H} L ${L}: z(x1) ${T.ground(tr.x1).toFixed(2)}, z(mid) ${T.ground((tr.x1 + tr.x2) / 2).toFixed(1)}, z(x2) ${T.ground(tr.x2).toFixed(1)}, z(400) ${T.ground(400).toFixed(1)} m; u 2 m above ground: foot ${foot.toFixed(2)}, crest ${crest.toFixed(2)} m/s`);
+    });
+    check("step: eta = 0 on the ground (m)", eG, 1e-9, info.join(" | "));
+    check("step: lower plateau exactly flat upstream of the slope (m)", eFlat, 0);
+    check("step: ground never descends", mono, 0);
+    check("step: analytic d eta/dx, d eta/dz vs FD", eD, 1e-7);
+    check("step: no flow through the ground (m/s)", tan, 2e-3);
+    check("step: div U (1/s)", div, 1e-6);
+    check("step: curl U = 0 for a uniform profile: potential flow (1/s)", curl, 1e-6);
+    // far field: undisturbed wind far above and far upstream; eta = height above the local ground at both ends
+    const T = mk(40, 120);
+    T.at(5, 190, o); const up = Math.hypot(o[1] - 6, o[2]);
+    P.etaInto(T.tr, 2, 60, a); P.etaInto(T.tr, 398, 100, b);
+    check("step: wind far upstream and aloft ≈ U0 (m/s)", up, 0.5, `|U − U0| = ${up.toFixed(3)} m/s at (5, 190); eta(2, 60) = ${a[0].toFixed(2)} (z = 60), eta(398, 100) = ${b[0].toFixed(2)} (z − H = 60)`);
+  }
+  // ---- 11) timing of one full update with 8 nodes (rays, 25 m basis)
+  {
+    const nodes = [30, 140, 260, 370].map((x, k) => ({ id: k + 1, kind: "mic", x })).concat([[80, 110], [200, 150], [320, 110], [200, 60]].map(([x, z], k) => ({ id: k + 5, kind: "drone", x, z })));
+    const t0 = performance.now();
+    const T = P.makeTruth({ terrain: "hill", h0: 40, a: 80, U0: 6, profile: "shear", alpha: 0.2, eddy: { on: true, x: 120, z: 90, R: 35, V: 3 }, cGround: 0.5, cGrad: -0.006 }, []);
+    P.placeNodes(T, nodes);
+    const t1 = performance.now();
+    const pairs = P.synthesize(T, nodes, { model: "ray", noise: true, sD: 0.1, sTh: 1, sLoc: 0.15, seed: 1 });
+    const t2 = performance.now();
+    const Bq = P.makeBasis(25), M = P.makeModel(Bq, T, pairs, { DS: true, dir: true, loc: true, corrS: true, ground: false });
+    const t3 = performance.now();
+    const sol = P.solve(M, 1);
+    const t4 = performance.now();
+    const evq = P.makeEval(Bq), o = [0, 0, 0, 0];
+    P.stdAt(sol, evq, 200, 100, o);
+    const t5 = performance.now();
+    for (let i = 0; i < 1250; i++) P.stdAt(sol, evq, (i % 50) * 8 + 4, Math.floor(i / 50) * 8 + 4, o);
+    const t6 = performance.now();
+    const ok = pairs.filter(p => p.status === "ok").length, bl = pairs.filter(p => p.status === "blocked").length;
+    check("timing (info only)", 0, 1, `truth ${(t1 - t0).toFixed(0)} ms, rays ${(t2 - t1).toFixed(0)} ms (${ok} pairs ok, ${bl} blocked), rows+GᵀWG ${(t3 - t2).toFixed(0)} ms, solve ${(t4 - t3).toFixed(0)} ms (n = ${Bq.n}, N = ${sol.nData}, chi²/N = ${(sol.chi2 / sol.nData).toFixed(2)}), L⁻¹ ${(t5 - t4).toFixed(0)} ms, 1250 std points ${(t6 - t5).toFixed(0)} ms`);
+  }
+} catch (e) { out.fatal = String(e && e.stack || e); }
+const pre = document.createElement("pre"); pre.id = "report"; pre.textContent = JSON.stringify(out); document.body.appendChild(pre);
+const t = document.createElement("pre"); t.textContent = out.tests.map(x => `${x.ok ? "ok  " : "FAIL"} ${x.name}: ${x.value.toExponential ? x.value.toExponential(3) : x.value} (tol ${x.tol}) ${x.info}`).join("\n") + (out.fatal ? "\nFATAL " + out.fatal : "");
+document.body.appendChild(t);
+})();
+</script>
+</body></html>
